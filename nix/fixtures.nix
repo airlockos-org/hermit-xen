@@ -19,6 +19,11 @@ let
     manifestPath = "tests/guests/hermit-ipc/Cargo.toml";
     bin = "hermit-xen-ipc";
   };
+  block = hermit.buildApplication {
+    src = fixtureSource "hermit-block" transport;
+    manifestPath = "tests/guests/hermit-block/Cargo.toml";
+    bin = "hermit-xen-block";
+  };
   peer = pkgs.stdenv.mkDerivation {
     name = "xen-ipc-peer";
     src = fixtureSource "linux-peer" (transport ++ [ ../tests/guests/schema.rs ]);
@@ -34,4 +39,4 @@ let
       cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/xen-ipc-peer" $out/bin/
     '';
   };
-in { inherit smoke ipc peer; }
+in { inherit smoke ipc block peer; }

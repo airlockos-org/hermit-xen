@@ -24,6 +24,12 @@ pub struct Options {
     expect: String,
     timeout: u64,
     no_build: bool,
+    /// Optional disposable raw VBD size; each warm cycle starts with a fresh disk.
+    disk_mib: Option<u32>,
+    /// Explicit guest allocation, independently of the outer Xen/dom0 allocation.
+    memory_mib: u32,
+    /// Whether the test backend must reject writes.
+    disk_read_only: bool,
 }
 impl Options {
     pub fn parse(args: Vec<String>) -> Result<Self> {
@@ -33,8 +39,8 @@ impl Options {
             .map(|a| a[1].as_str())
             .unwrap_or("linux");
         ensure!(
-            matches!(guest, "linux" | "hermit" | "ipc" | "service"),
-            "--guest must be linux, hermit, ipc or service"
+            matches!(guest, "linux" | "hermit" | "ipc" | "service" | "block"),
+            "--guest must be linux, hermit, ipc, service or block"
         );
         let hermit = guest != "linux";
         let mut result = Self {
@@ -54,6 +60,8 @@ impl Options {
             .into(),
             expect: if guest == "service" {
                 "SERVICE_PASS"
+            } else if guest == "block" {
+                "HERMIT_BLOCK_PASS"
             } else if guest == "ipc" {
                 "HERMIT_IPC_PASS"
             } else if hermit {
@@ -64,6 +72,9 @@ impl Options {
             .into(),
             timeout: 180,
             no_build: false,
+            disk_mib: None,
+            memory_mib: 256,
+            disk_read_only: false,
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -86,6 +97,15 @@ impl Options {
                 "--cmdline" => result.cmdline = value,
                 "--expect" => result.expect = value,
                 "--timeout" => result.timeout = value.parse()?,
+                "--disk-mib" => result.disk_mib = Some(value.parse()?),
+                "--memory-mib" => result.memory_mib = value.parse()?,
+                "--disk-access" => {
+                    ensure!(
+                        matches!(value.as_str(), "ro" | "rw"),
+                        "disk access must be ro or rw"
+                    );
+                    result.disk_read_only = value == "ro";
+                }
                 _ => bail!("unknown test option {arg}"),
             }
         }
@@ -128,6 +148,25 @@ impl Options {
             !result.cmdline.contains(['\n', '\r']),
             "cmdline cannot contain newlines"
         );
+        ensure!(
+            result.disk_mib.is_none_or(|size| (1..=256).contains(&size)),
+            "disk size must be 1..256 MiB"
+        );
+        ensure!(
+            (4..=1024).contains(&result.memory_mib),
+            "memory must be 4..1024 MiB"
+        );
+        ensure!(
+            !result.disk_read_only || result.disk_mib.is_some(),
+            "read-only access requires a disk"
+        );
+        if result.guest == "block" && result.cmdline.is_empty() {
+            if result.disk_mib.is_none() {
+                result.cmdline = " -- --no-device".into();
+            } else if result.disk_read_only {
+                result.cmdline = " -- --read-only".into();
+            }
+        }
         Ok(result)
     }
 }
@@ -215,6 +254,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
             crate::build_package_to(
                 if options.guest == "ipc" {
                     "hermit-ipc"
+                } else if options.guest == "block" {
+                    "hermit-block"
                 } else {
                     "hermit-smoke"
                 },
@@ -234,6 +275,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
     let kernel = options.kernel.clone().unwrap_or_else(|| {
         if options.guest == "ipc" {
             PathBuf::from(".lab/build/hermit-ipc/kernel.elf")
+        } else if options.guest == "block" {
+            PathBuf::from(".lab/build/hermit-block/kernel.elf")
         } else if options.guest == "hermit" {
             PathBuf::from(".lab/build/hermit-smoke/kernel.elf")
         } else {
@@ -261,6 +304,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
             fs::copy(
                 if options.guest == "ipc" {
                     ".lab/build/hermit-ipc/provenance.json"
+                } else if options.guest == "block" {
+                    ".lab/build/hermit-block/provenance.json"
                 } else {
                     ".lab/build/hermit-smoke/provenance.json"
                 },
@@ -281,20 +326,34 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
             inputs.join("initrd"),
         )?;
     }
+    let disk = options.disk_mib.map_or_else(String::new, |_| {
+        let access = if options.disk_read_only { "ro" } else { "rw" };
+        format!("disk = ['format=raw, vdev=xvda, access={access}, backendtype=phy, target=/run/xen-lab-block.img']\n")
+    });
     let cfg = format!(
-        "name = 'pvh-smoke'\ntype = 'pvh'\nmemory = 256\nvcpus = 1\nkernel = '/inputs/kernel'\n{}extra = {}\non_poweroff = 'preserve'\non_reboot = 'preserve'\non_crash = 'preserve'\n",
-        if has_initrd {
+        r#"name = 'pvh-smoke'
+type = 'pvh'
+memory = {memory}
+vcpus = 1
+kernel = '/inputs/kernel'
+{initrd}extra = {cmdline}
+on_poweroff = 'preserve'
+on_reboot = 'preserve'
+on_crash = 'preserve'
+{disk}"#,
+        memory = options.memory_mib,
+        initrd = if has_initrd {
             "ramdisk = '/inputs/initrd'\n"
         } else {
             ""
         },
-        serde_json::to_string(&options.cmdline)?
+        cmdline = serde_json::to_string(&options.cmdline)?,
     );
     fs::write(inputs.join("guest.cfg"), cfg)?;
     fs::copy(inputs.join("guest.cfg"), run.join("guest.cfg"))?;
     fs::copy(lab.join("versions.json"), run.join("versions.json"))?;
     summary["guest_elf_bytes"] = json!(fs::metadata(&kernel)?.len());
-    summary["guest"] = json!({"kind":options.guest,"kernel":kernel,"initrd":options.initrd,"cmdline":options.cmdline,"expected_marker":options.expect,"timeout_seconds":options.timeout});
+    summary["guest"] = json!({"kind":options.guest,"kernel":kernel,"initrd":options.initrd,"cmdline":options.cmdline,"expected_marker":options.expect,"timeout_seconds":options.timeout,"disk_mib":options.disk_mib,"disk_read_only":options.disk_read_only,"memory_mib":options.memory_mib});
     let sockets = std::env::temp_dir().join(format!(
         "hx-{}-{}",
         std::process::id(),
@@ -544,6 +603,20 @@ fn smoke(
             .contains("Domain-0"),
     )?;
     stage(run, summary, "pvh-create")?;
+    if let Some(size) = options.disk_mib {
+        rpc.checked(&["modprobe", "xen-blkback"], 10)?;
+        rpc.checked(&["modprobe", "loop"], 10)?;
+        rpc.checked(&["rm", "-f", "/run/xen-lab-block.img"], 10)?;
+        rpc.checked(
+            &[
+                "truncate",
+                "-s",
+                &format!("{size}M"),
+                "/run/xen-lab-block.img",
+            ],
+            10,
+        )?;
+    }
     // Start paused so the declared PVH mode can be checked before execution.
     let create = rpc.exec(&["xl", "-vvv", "create", "-p", "/inputs/guest.cfg"], 30)?;
     record(run, "xl-create", &create)?;
@@ -556,6 +629,15 @@ fn smoke(
         summary,
         "domU type is PVH",
         config[0]["config"]["c_info"]["type"] == "pvh",
+    )?;
+    let memory = config[0]["config"]["b_info"]["target_memkb"]
+        .as_u64()
+        .context("Xen omitted guest memory target")?;
+    summary["reported_guest_memory_kib"] = json!(memory);
+    assertion(
+        summary,
+        "Xen guest memory matches requested allocation",
+        memory == u64::from(options.memory_mib) * 1024,
     )?;
     rpc.checked(&["xl", "unpause", "pvh-smoke"], 5)?;
     if matches!(options.guest.as_str(), "ipc" | "service") {
@@ -626,6 +708,31 @@ fn smoke(
         "no guest failure marker",
         !console.contains("PVH_SMOKE_FAIL"),
     )?;
+    if options.guest == "block" {
+        for marker in [
+            "HERMIT_XEN_PVH_ENTRY",
+            "XEN_PVCLOCK_READY",
+            "XEN_EVENTS_READY",
+            "HERMIT_XEN_SHUTDOWN",
+        ] {
+            assertion(summary, marker, console.contains(marker))?;
+        }
+        if options.disk_mib.is_some() {
+            for marker in [
+                "XEN_BLOCK_READY",
+                "HERMIT_BLOCK_IO_PASS",
+                "XEN_BLOCK_RELEASED grants=0",
+            ] {
+                assertion(summary, marker, console.contains(marker))?;
+            }
+        } else {
+            assertion(
+                summary,
+                "missing VBD rejected",
+                console.contains("HERMIT_BLOCK_NO_DEVICE_PASS"),
+            )?;
+        }
+    }
     if options.guest == "hermit" {
         let mut cursor = 0;
         for marker in HERMIT_MARKERS {
@@ -1084,6 +1191,34 @@ fn check_ipc_fixture(options: &Options, summary: &mut Value, console: &str) -> R
 #[cfg(test)]
 mod option_tests {
     use super::*;
+
+    #[test]
+    fn guest_resources_are_bounded_before_launch() {
+        let parse = |args: &[&str]| Options::parse(args.iter().map(|s| (*s).into()).collect());
+        for args in [
+            &["--disk-mib", "0"][..],
+            &["--disk-mib", "257"][..],
+            &["--memory-mib", "0"][..],
+            &["--memory-mib", "1025"][..],
+            &["--disk-access", "ro"][..],
+            &["--disk-access", "unexpected"][..],
+        ] {
+            assert!(parse(args).is_err());
+        }
+        let options = parse(&[
+            "--guest",
+            "block",
+            "--disk-mib",
+            "16",
+            "--disk-access",
+            "ro",
+            "--memory-mib",
+            "16",
+        ])
+        .unwrap();
+        assert!(options.disk_read_only);
+        assert_eq!(options.memory_mib, 16);
+    }
 
     #[test]
     fn external_service_requires_both_artifacts() {

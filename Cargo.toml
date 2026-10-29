@@ -13,4 +13,4 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [workspace]
 members = ["crates/xen-transport"]
-exclude = ["tests/guests/linux-peer", "tests/guests/hermit-ipc", "tests/guests/hermit-smoke", "examples/hello"]
+exclude = ["tests/guests/linux-peer", "tests/guests/hermit-ipc", "tests/guests/hermit-block", "tests/guests/hermit-smoke", "examples/hello"]

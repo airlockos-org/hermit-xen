@@ -14,7 +14,7 @@
   boot.initrd.systemd.enable = true;
   boot.kernelPackages = pkgs.linuxPackages;
   boot.initrd.availableKernelModules = [ "virtio_pci" "virtio_console" "9p" "9pnet_virtio" ];
-  boot.kernelModules = [ "virtio_console" "9pnet_virtio" "xen_gntalloc" "xen_gntdev" "xen_evtchn" ];
+  boot.kernelModules = [ "virtio_console" "9pnet_virtio" "xen_gntalloc" "xen_gntdev" "xen_evtchn" "xen-blkback" "loop" ];
   virtualisation.xen = {
     enable = true;
     boot.params = [ "console=com1" "com1=115200,8n1" "noreboot" "iommu=off" ];
@@ -53,7 +53,7 @@
     wantedBy = [ "multi-user.target" ];
     after = [ "xenstored.service" "xenconsoled.service" "xen-init-dom0.service" "local-fs.target" ];
     requires = [ "lab.mount" "inputs.mount" ];
-    path = [ pkgs.coreutils pkgs.util-linux pkgs.procps config.virtualisation.xen.package
+    path = [ pkgs.coreutils pkgs.util-linux pkgs.procps pkgs.kmod config.virtualisation.xen.package
       "${config.virtualisation.xen.package}/libexec/xen" ];
     serviceConfig = {
       ExecStart = "${pkgs.python3}/bin/python3 ${./rpc.py}";

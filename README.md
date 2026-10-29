@@ -6,7 +6,8 @@ work on pinned upstream revisions, not an upstream-supported production release.
 
 Working features include direct Hermit ELF boot, console output, shutdown,
 event-channel reception/notification, blocking receive, Xen PV time/timers,
-grant-backed bounded queues and typed bidirectional Hermit/Linux communication.
+grant-backed bounded queues, typed bidirectional Hermit/Linux communication,
+and bounded raw I/O to a single Xen block device.
 
 ## Build and test
 

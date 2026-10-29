@@ -37,6 +37,7 @@
         };
         hermit-smoke = fixtures.smoke;
         hermit-ipc = fixtures.ipc;
+        hermit-block = fixtures.block;
         ipc-peer = fixtures.peer;
         hermit-kernel = hermit.kernel;
         hermit-sources = pkgs.runCommand "hermit-xen-sources" {} ''

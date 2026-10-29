@@ -13,6 +13,9 @@ cargo run -- test --guest ipc --ipc-case malformed --no-build
 cargo run -- test --guest ipc --ipc-case peer-failure --no-build
 cargo run -- test --guest hermit
 cargo run -- test --guest linux
+cargo run -- test --guest block --disk-mib 16 --memory-mib 128 --cycles 2
+cargo run -- test --guest block --disk-mib 16 --disk-access ro --cmdline ' -- --read-only'
+cargo run -- test --guest block --cmdline ' -- --no-device'
 ```
 
 The fork formatters use the same pinned nightly as the kernel:
@@ -89,3 +92,19 @@ resource release, and reuses Xen/dom0 for warm cycles. Application assertions
 belong in the supplied peer; the built-in `ipc` fixture retains its stronger
 fixture-specific checks. `--no-build` skips rebuilding the outer lab only when
 its previously built image is intentionally being reused.
+
+## Raw block devices
+
+The optional `--disk-mib` attaches one disposable VBD, created inside dom0, to
+any test guest. `--disk-access ro` exercises backend-enforced write rejection.
+`--memory-mib` sets a bounded explicit guest allocation, recorded against the
+paused Xen domain. The block fixture checks boundary sectors, ring wrap,
+flush/close, and coexistence with an independently owned IPC endpoint. It does
+not provide a filesystem, encryption, application storage policy or production
+disk provisioning. Those remain the consuming project's responsibilities.
+
+The guest block API accepts exactly one device and one outstanding operation.
+It uses a fixed private bounce page, distinct block/IPC grant references and a
+single shared grant-table mapping. Failed I/O poisons further access; failed
+revocation quarantines pages until domain destruction. Reopening requires a
+fresh domain. A backend must implement cache flush for durable publication.
