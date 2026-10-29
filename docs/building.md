@@ -24,6 +24,14 @@ are chosen by the builder, not the application's `hermit` feature flags. This
 builder does not support the wrapper's optional `libc` or `common-os` modes.
 Direct Cargo builds without this configuration do not select the Xen kernel.
 
+For diagnostic builds, `kernelFeatures = [ "alloc-stats" ];` enables structured
+heap and free-frame samples without adding a polling task or timer wakeups.
+The shared heap includes kernel and application allocations, but excludes static
+storage, stacks and page tables. Samples report live bytes, allocator overhead,
+reserved heap and unused physical frames separately; their maximum is sampled,
+not an exact peak. Xen's domain allocation remains a separate reservation.
+Additional kernel features are recorded in the artifact's provenance.
+
 Use a Git flake reference for external consumers (GitHub archive references do
 not carry submodules):
 

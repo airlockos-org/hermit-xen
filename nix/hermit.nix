@@ -44,7 +44,8 @@ let
     '';
     installPhase = "touch $out";
   };
-  kernel = pkgs.stdenv.mkDerivation {
+  kernelFeatures = [ "xen" "fsgsbase" "kernel-stack" ];
+  makeKernel = extraFeatures: pkgs.stdenv.mkDerivation {
     pname = "hermit-xen-kernel";
     version = "0.13.0-pvh";
     src = sources;
@@ -61,21 +62,28 @@ let
       export CARGO_ENCODED_RUSTFLAGS='-Cforce-frame-pointers=yes'
       cargo run --locked --package xtask --no-default-features -- \
         build --arch x86_64 --profile release --target-dir "$CARGO_TARGET_DIR" \
-        --no-default-features --features xen,fsgsbase,kernel-stack
+        --no-default-features --features ${pkgs.lib.escapeShellArg (pkgs.lib.concatStringsSep "," (kernelFeatures ++ extraFeatures))}
     '';
     installPhase = ''
       mkdir -p $out/lib
       cp "$CARGO_TARGET_DIR/x86_64/release/libhermit.a" $out/lib/
     '';
   };
-  provenance = pkgs.writeText "hermit-provenance.json" (builtins.toJSON {
+  kernel = makeKernel [];
+  makeProvenance = extraFeatures: pkgs.writeText "hermit-provenance.json" (builtins.toJSON {
         # Content-addressed source path includes both checked-out dependency trees.
         sources = toString sources;
         kernel-base = "ac927733a70871c4b9e33d1ad4f72823836793e6";
         xen-base = "a8529dc1e50445e5579a9aa0abd763348460bdcd";
         hermit-rs = inputs.hermit-rs.rev;
         rust = "nightly-2026-08-01";
-        kernel-features = [ "xen" "pvh" "fsgsbase" "kernel-stack" ];
+        kernel-features = [ "xen" "pvh" "fsgsbase" "kernel-stack" ] ++ extraFeatures;
       });
-  buildApplication = import ./application.nix { inherit pkgs toolchain kernel deps setup provenance; };
+  provenance = makeProvenance [];
+  buildApplication = { kernelFeatures ? [], ... }@application:
+    (import ./application.nix {
+      inherit pkgs toolchain deps setup;
+      kernel = makeKernel kernelFeatures;
+      provenance = makeProvenance kernelFeatures;
+    }) (builtins.removeAttrs application [ "kernelFeatures" ]);
 in { inherit kernel sources deps setup provenance buildApplication ringCheck; }
