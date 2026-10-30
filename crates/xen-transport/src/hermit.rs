@@ -6,6 +6,8 @@ pub mod endpoint;
 pub mod block;
 
 pub mod netfront;
+
+pub mod netback;
 unsafe extern "C" {
     fn sys_xen_open(peer: u16) -> i32;
     fn sys_xen_tx() -> usize;

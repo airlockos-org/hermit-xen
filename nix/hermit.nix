@@ -37,13 +37,14 @@ let
       [workspace]
       resolver = "2"
       members = ["xen", "xen-sys", "xen-bindings"]
-      exclude = ["xen-store-protocol", "xen-net-protocol"]
+      exclude = ["xen-store-protocol", "xen-net-protocol", "xen-guest-core"]
       TOML
       rm -f Cargo.lock
       cargo generate-lockfile --offline
       cargo test --locked -p xen --lib
       cargo test --locked --manifest-path xen-store-protocol/Cargo.toml
       cargo test --locked --manifest-path xen-net-protocol/Cargo.toml
+      cargo test --locked --manifest-path xen-guest-core/Cargo.toml
     '';
     installPhase = "touch $out";
   };

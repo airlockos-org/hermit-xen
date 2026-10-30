@@ -16,6 +16,8 @@ pub struct Options {
     repeat: u8,
     cycles: u8,
     ipc_case: String,
+    /// Distinct hostile-network scenario; no Cartesian feature permutations.
+    net_case: String,
     kernel: Option<PathBuf>,
     peer: Option<PathBuf>,
     peer_expect: String,
@@ -41,9 +43,9 @@ impl Options {
         ensure!(
             matches!(
                 guest,
-                "linux" | "hermit" | "ipc" | "service" | "block" | "netfront"
+                "linux" | "hermit" | "ipc" | "service" | "block" | "netfront" | "netback"
             ),
-            "--guest must be linux, hermit, ipc, service, block or netfront"
+            "--guest must be linux, hermit, ipc, service, block, netfront or netback"
         );
         let hermit = guest != "linux";
         let mut result = Self {
@@ -51,9 +53,15 @@ impl Options {
             repeat: 1,
             cycles: 1,
             ipc_case: "normal".into(),
+            net_case: "normal".into(),
             kernel: None,
             peer: None,
-            peer_expect: "IPC_PEER_PASS".into(),
+            peer_expect: if guest == "netback" {
+                "NET_CONTROL_PASS"
+            } else {
+                "IPC_PEER_PASS"
+            }
+            .into(),
             initrd: hermit.then(|| "none".into()),
             cmdline: if hermit {
                 ""
@@ -61,7 +69,7 @@ impl Options {
                 "console=hvc0 earlyprintk=xen panic=-1 rdinit=/init"
             }
             .into(),
-            expect: if guest == "service" {
+            expect: if matches!(guest, "service" | "netback") {
                 "SERVICE_PASS"
             } else if guest == "netfront" {
                 "HERMIT_NETFRONT_PASS"
@@ -95,6 +103,7 @@ impl Options {
                 "--repeat" => result.repeat = value.parse()?,
                 "--cycles" => result.cycles = value.parse()?,
                 "--ipc-case" => result.ipc_case = value,
+                "--net-case" => result.net_case = value,
                 "--kernel" => result.kernel = Some(PathBuf::from(value)),
                 "--peer" => result.peer = Some(PathBuf::from(value)),
                 "--peer-expect" => result.peer_expect = value,
@@ -130,8 +139,8 @@ impl Options {
             "invalid IPC case"
         );
         ensure!(
-            result.guest == "service" || result.peer.is_none(),
-            "--peer requires --guest service"
+            matches!(result.guest.as_str(), "service" | "netback") || result.peer.is_none(),
+            "--peer requires --guest service or netback"
         );
         ensure!(
             result.guest != "service" || (result.kernel.is_some() && result.peer.is_some()),
@@ -141,6 +150,27 @@ impl Options {
             !result.peer_expect.is_empty(),
             "--peer-expect must be nonempty"
         );
+        ensure!(
+            matches!(
+                result.net_case.as_str(),
+                "normal" | "retain-grant" | "counter-overrun"
+            ),
+            "invalid network case"
+        );
+        ensure!(
+            result.net_case != "retain-grant" || result.guest == "netfront",
+            "retained-grant case requires netfront"
+        );
+        ensure!(
+            result.net_case != "counter-overrun" || result.guest == "netback",
+            "counter-overrun case requires netback"
+        );
+        if result.guest == "netfront"
+            && result.net_case == "retain-grant"
+            && result.cmdline.is_empty()
+        {
+            result.cmdline = " -- --retain-grant".into();
+        }
         if matches!(result.guest.as_str(), "ipc" | "service") && result.cmdline.is_empty() {
             result.cmdline = format!(" -- {}", result.ipc_case);
         }
@@ -259,6 +289,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
             crate::build_package_to(
                 if options.guest == "ipc" {
                     "hermit-ipc"
+                } else if options.guest == "netback" {
+                    "hermit-netback"
                 } else if options.guest == "netfront" {
                     "hermit-netfront"
                 } else if options.guest == "block" {
@@ -276,6 +308,10 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
     if options.guest == "netfront" && !options.no_build {
         crate::build_package_to("net-peer", &run.join("peer-build.log"))?;
     }
+    if options.guest == "netback" && !options.no_build {
+        crate::build_package_to("net-control", &run.join("peer-build.log"))?;
+        crate::build_package_to("hermit-net-hostile", &run.join("hostile-build.log"))?;
+    }
     let lab = fs::canonicalize(".lab/build/lab").context("build the lab first")?;
     fs::copy("flake.lock", run.join("flake.lock"))?;
     fs::write(run.join("lab-path.txt"), lab.to_string_lossy().as_bytes())?;
@@ -285,6 +321,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
     let kernel = options.kernel.clone().unwrap_or_else(|| {
         if options.guest == "ipc" {
             PathBuf::from(".lab/build/hermit-ipc/kernel.elf")
+        } else if options.guest == "netback" {
+            PathBuf::from(".lab/build/hermit-netback/kernel.elf")
         } else if options.guest == "netfront" {
             PathBuf::from(".lab/build/hermit-netfront/kernel.elf")
         } else if options.guest == "block" {
@@ -297,14 +335,33 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
     });
     fs::copy(&kernel, inputs.join("kernel"))
         .context("guest kernel: build it first or supply --kernel")?;
-    if matches!(options.guest.as_str(), "ipc" | "service") {
+    if matches!(options.guest.as_str(), "ipc" | "service" | "netback") {
         let peer = options
             .peer
             .as_deref()
-            .unwrap_or(Path::new(".lab/build/ipc-peer/bin/xen-ipc-peer"));
+            .unwrap_or(if options.guest == "netback" {
+                Path::new(".lab/build/net-control/bin/xen-net-control")
+            } else {
+                Path::new(".lab/build/ipc-peer/bin/xen-ipc-peer")
+            });
         fs::copy(peer, inputs.join("ipc-peer"))?;
         fs::copy(peer, run.join("ipc-peer"))?;
         diagnostic_command(run, "peer-sha256", "sha256sum", &["ipc-peer"]);
+    }
+    if options.guest == "netback" {
+        fs::copy(lab.join("guest-kernel"), inputs.join("net-linux-kernel"))?;
+        fs::copy(
+            lab.join("network-guest-initrd"),
+            inputs.join("net-linux-initrd"),
+        )?;
+        fs::copy(
+            ".lab/build/hermit-net-hostile/kernel.elf",
+            inputs.join("net-hostile-kernel"),
+        )?;
+        fs::copy(
+            ".lab/build/hermit-net-hostile/provenance.json",
+            run.join("hostile-provenance.json"),
+        )?;
     }
     if options.guest == "netfront" {
         let peer = Path::new(".lab/build/net-peer/bin/xen-net-peer");
@@ -322,6 +379,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
             fs::copy(
                 if options.guest == "ipc" {
                     ".lab/build/hermit-ipc/provenance.json"
+                } else if options.guest == "netback" {
+                    ".lab/build/hermit-netback/provenance.json"
                 } else if options.guest == "netfront" {
                     ".lab/build/hermit-netfront/provenance.json"
                 } else if options.guest == "block" {
@@ -564,7 +623,7 @@ fn test_vm(
         }
         Ok(())
     })();
-    if matches!(options.guest.as_str(), "ipc" | "service") {
+    if matches!(options.guest.as_str(), "ipc" | "service" | "netback") {
         let _ = rpc.exec(&["systemctl", "stop", "lab-ipc-peer.service"], 5);
     }
     if options.guest == "netfront" {
@@ -579,6 +638,9 @@ fn test_vm(
         .and_then(|r| record(run, "qmp-final-status", &r));
     // Ask dom0 to power off Xen; then bounded QMP quit if shutdown is unsuccessful.
     let _ = rpc.exec(&["xl", "destroy", "pvh-smoke"], 5);
+    if options.guest == "netback" {
+        netback_cleanup(&mut rpc);
+    }
     let _ = rpc.exec(&["systemctl", "poweroff", "--no-block"], 5);
     let shutdown_deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < shutdown_deadline && child.0.try_wait()?.is_none() {
@@ -671,11 +733,14 @@ fn smoke(
         memory == u64::from(options.memory_mib) * 1024,
     )?;
     if options.guest == "netfront" {
-        netfront_start(run, rpc, child)?;
+        netfront_start(options, run, rpc, child)?;
     }
     rpc.checked(&["xl", "unpause", "pvh-smoke"], 5)?;
-    if matches!(options.guest.as_str(), "ipc" | "service") {
+    if matches!(options.guest.as_str(), "ipc" | "service" | "netback") {
         ipc_start(options, run, summary, rpc, child)?;
+    }
+    if options.guest == "netback" {
+        netback_scenario(options, run, summary, rpc, child)?;
     }
     stage(run, summary, "pvh-smoke")?;
     let deadline = Instant::now() + Duration::from_secs(options.timeout);
@@ -771,7 +836,7 @@ fn smoke(
         }
     }
     if options.guest == "netfront" {
-        netfront_finish(run, summary, rpc, &console)?;
+        netfront_finish(options, run, summary, rpc, &console)?;
     }
     if options.guest == "hermit" {
         let mut cursor = 0;
@@ -782,10 +847,13 @@ fn smoke(
         }
         assertion(summary, "no Hermit panic", !console.contains("panicked at"))?;
     }
-    if matches!(options.guest.as_str(), "ipc" | "service") {
+    if matches!(options.guest.as_str(), "ipc" | "service" | "netback") {
         ipc_finish(options, run, summary, rpc, &console)?;
     }
     rpc.checked(&["xl", "destroy", "pvh-smoke"], 5)?;
+    if options.guest == "netback" {
+        netback_cleanup(rpc);
+    }
     let list = rpc.checked(&["xl", "list"], 5)?;
     record(run, "xl-list-after", &list)?;
     assertion(
@@ -1100,7 +1168,11 @@ fn ipc_start(
             "--unit=lab-ipc-peer",
             "--property=Type=exec",
             "--property=RemainAfterExit=yes",
-            "--property=RuntimeMaxSec=30",
+            if options.guest == "netback" {
+                "--property=RuntimeMaxSec=180"
+            } else {
+                "--property=RuntimeMaxSec=30"
+            },
             "--property=TimeoutStopSec=2",
             "--property=StandardOutput=append:/lab/peer.log",
             "--property=StandardError=append:/lab/peer.log",
@@ -1136,6 +1208,18 @@ fn ipc_finish(
             assertion(summary, marker, console.contains(marker))?;
         }
         assertion(summary, "no Hermit panic", !console.contains("panicked at"))?;
+    }
+    if options.guest == "netback" {
+        assertion(
+            summary,
+            "three Linux frontend lifetimes complete",
+            console.contains("HERMIT_NETBACK_PASS packets=1800 quarantined=1"),
+        )?;
+        assertion(
+            summary,
+            "stale backend handle rejected",
+            console.contains("NETBACK_STALE_HANDLE_REJECTED"),
+        )?;
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
@@ -1230,7 +1314,12 @@ fn check_ipc_fixture(options: &Options, summary: &mut Value, console: &str) -> R
 
 /// Bind the isolated Linux packet peer before allowing the Hermit frontend to
 /// send. The service manager owns the process across controller failures.
-fn netfront_start(run: &Path, rpc: &mut Channel, child: &mut ManagedChild) -> Result<()> {
+fn netfront_start(
+    options: &Options,
+    run: &Path,
+    rpc: &mut Channel,
+    child: &mut ManagedChild,
+) -> Result<()> {
     let domid = rpc.checked(&["xl", "domid", "pvh-smoke"], 5)?;
     let domid: u16 = domid["stdout"]
         .as_str()
@@ -1253,6 +1342,8 @@ fn netfront_start(run: &Path, rpc: &mut Channel, child: &mut ManagedChild) -> Re
             "--property=StandardError=append:/lab/net-peer.log",
             "/inputs/net-peer",
             &interface,
+            &options.net_case,
+            &domid.to_string(),
         ],
         5,
     )?;
@@ -1284,34 +1375,69 @@ fn netfront_start(run: &Path, rpc: &mut Channel, child: &mut ManagedChild) -> Re
 /// Require byte exchange on both peers, explicit grant teardown and native peer
 /// process success; a guest marker alone cannot pass the network fixture.
 fn netfront_finish(
+    options: &Options,
     run: &Path,
     summary: &mut Value,
     rpc: &mut Channel,
     console: &str,
 ) -> Result<()> {
-    for marker in [
-        "XEN_NETFRONT_READY",
-        "XEN_NETFRONT_RELEASED grants=0",
-        "HERMIT_NETFRONT_EXCHANGE_PASS packets=600",
-        "HERMIT_XEN_SHUTDOWN",
-    ] {
+    let retained = options.net_case == "retain-grant";
+    for marker in ["XEN_NETFRONT_READY", "HERMIT_XEN_SHUTDOWN"] {
         assertion(summary, marker, console.contains(marker))?;
     }
+    if retained {
+        assertion(
+            summary,
+            "retained grant quarantines frontend without reuse",
+            console.contains("HERMIT_NETFRONT_RETAINED_PASS"),
+        )?;
+        assertion(
+            summary,
+            "uncertain frontend resources stay charged",
+            !console.contains("XEN_NETFRONT_RELEASED grants=0"),
+        )?;
+    } else {
+        assertion(
+            summary,
+            "two explicit frontend lifetimes release all grants",
+            console.matches("XEN_NETFRONT_RELEASED grants=0").count() == 2,
+        )?;
+        assertion(
+            summary,
+            "reconnected Ethernet exchange",
+            console.contains("HERMIT_NETFRONT_EXCHANGE_PASS packets=600 rounds=2"),
+        )?;
+    }
     assertion(summary, "no Hermit panic", !console.contains("panicked at"))?;
-    let status = rpc.checked(
-        &[
-            "systemctl",
-            "show",
-            "lab-net-peer.service",
-            "-p",
-            "ExecMainStatus",
-            "-p",
-            "ExecMainCode",
-            "-p",
-            "SubState",
-        ],
-        5,
-    )?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        let status = rpc.checked(
+            &[
+                "systemctl",
+                "show",
+                "lab-net-peer.service",
+                "-p",
+                "ExecMainStatus",
+                "-p",
+                "ExecMainCode",
+                "-p",
+                "SubState",
+            ],
+            5,
+        )?;
+        if !status["stdout"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("SubState=running")
+        {
+            break status;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "packet peer did not complete cleanup"
+        );
+        thread::sleep(Duration::from_millis(20));
+    };
     record(run, "net-peer-status", &status)?;
     let text = status["stdout"].as_str().unwrap_or_default();
     assertion(
@@ -1329,10 +1455,489 @@ fn netfront_finish(
         log["stdout"]
             .as_str()
             .unwrap_or_default()
-            .contains("NET_PEER_PASS packets=600"),
+            .contains(if retained {
+                "NET_PEER_RETAINED_PASS"
+            } else {
+                "NET_PEER_PASS packets=1200"
+            }),
     )?;
     rpc.checked(&["systemctl", "stop", "lab-net-peer.service"], 5)?;
     Ok(())
+}
+
+/// Toolstack-confirmed client and its exact controller-issued backend lifetime.
+struct NetworkClient {
+    /// Private fixture name, used only inside this disposable laboratory.
+    name: String,
+    /// Actual domain returned by the native toolstack, checked against its request.
+    domain: u16,
+    /// Exact driver domain whose lab-owned XenStore records describe this lease.
+    backend: u16,
+    /// Nonreused local backend handle obtained over the authorized IPC channel.
+    handle: u32,
+}
+
+/// Read a bounded console/peer log through dom0, preserving its recorded origin.
+fn network_text(rpc: &mut Channel, path: &str) -> Result<String> {
+    let value = rpc.exec(&["tail", "-c", "1048576", path], 5)?;
+    Ok(value["stdout"].as_str().unwrap_or_default().to_owned())
+}
+
+/// Wait for positive fixture evidence without assuming a timed-out effect failed.
+fn network_wait_text(
+    rpc: &mut Channel,
+    child: &mut ManagedChild,
+    path: &str,
+    marker: &str,
+    seconds: u64,
+) -> Result<String> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        check_alive(child)?;
+        let text = network_text(rpc, path)?;
+        if text.contains(marker) {
+            return Ok(text);
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "missing {marker} in {path}: {text}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Issue one correlated root-controller command; a negative native result stays
+/// negative. Ambiguous RPC/IPC failure aborts the lab rather than replaying it.
+fn network_command(rpc: &mut Channel, arguments: &[&str]) -> Result<i32> {
+    let mut command = vec!["/inputs/ipc-peer", "request"];
+    command.extend_from_slice(arguments);
+    let result = rpc.checked(&command, 10)?;
+    result["stdout"]
+        .as_str()
+        .context("controller omitted result")?
+        .trim()
+        .parse()
+        .context("native controller result")
+}
+
+/// Parse ordinary xl text into an authoritative actual domain ID.
+fn network_domain(rpc: &mut Channel, name: &str) -> Result<u16> {
+    let value = rpc.checked(&["xl", "domid", name], 5)?;
+    value["stdout"]
+        .as_str()
+        .context("toolstack omitted domain")?
+        .trim()
+        .parse()
+        .context("toolstack domain ID")
+}
+
+/// Create through the native upstream libxl SDK with an explicit free ID. The
+/// process remains owned by systemd while it waits for backend readiness. Only
+/// after observing its real frontend node does the trusted controller attach it.
+fn network_create(
+    run: &Path,
+    rpc: &mut Channel,
+    child: &mut ManagedChild,
+    backend: u16,
+    name: &str,
+    requested: u16,
+    hostile: Option<u32>,
+) -> Result<NetworkClient> {
+    let inputs = run.parent().context("cycle directory")?.join("inputs");
+    let config_name = format!("{name}.cfg");
+    let json_name = format!("{name}.json");
+    let (kernel, ramdisk, extra) = if let Some(mode) = hostile {
+        (
+            "/inputs/net-hostile-kernel",
+            "",
+            format!(" -- {backend} {mode}"),
+        )
+    } else {
+        (
+            "/inputs/net-linux-kernel",
+            "ramdisk = '/inputs/net-linux-initrd'\n",
+            "console=hvc0 earlyprintk=xen panic=-1 rdinit=/init".into(),
+        )
+    };
+    // The general-purpose Linux kernel plus its unpacked userspace initrd
+    // needs more memory than the small Hermit hostile-input fixture.
+    let memory = if hostile.is_some() { 128 } else { 256 };
+    let cfg = format!(
+        r#"name = '{name}'
+ type = 'pvh'
+ memory = {memory}
+ vcpus = 1
+ kernel = '{kernel}'
+ {ramdisk}extra = {extra}
+ vif = ['backend={backend},mac=02:16:3e:00:00:42,script=/etc/xen/scripts/true']
+ on_poweroff = 'preserve'
+ on_reboot = 'preserve'
+ on_crash = 'preserve'
+ "#,
+        extra = serde_json::to_string(&extra)?
+    );
+    fs::write(inputs.join(&config_name), &cfg)?;
+    fs::write(run.join(&config_name), &cfg)?;
+    let dry = rpc.checked(
+        &["xl", "create", "-n", &format!("/inputs/{config_name}")],
+        10,
+    )?;
+    record(run, &format!("{name}-native-config"), &dry)?;
+    let json: Value =
+        serde_json::from_str(dry["stdout"].as_str().context("xl omitted native JSON")?)?;
+    fs::write(inputs.join(&json_name), serde_json::to_vec_pretty(&json)?)?;
+    fs::write(run.join(&json_name), serde_json::to_vec_pretty(&json)?)?;
+    let unit = format!("lab-net-{name}");
+    let _ = rpc.exec(&["systemctl", "stop", &unit], 5);
+    let _ = rpc.exec(&["systemctl", "reset-failed", &unit], 5);
+    let console = format!("/lab/xen-console/guest-{name}.log");
+    rpc.checked(&["truncate", "-s", "0", &console], 5)?;
+    let stdout = format!("--property=StandardOutput=append:/lab/create-{name}.log");
+    let stderr = format!("--property=StandardError=append:/lab/create-{name}.log");
+    let start = rpc.checked(
+        &[
+            "systemd-run",
+            &format!("--unit={unit}"),
+            "--property=Type=exec",
+            "--property=RemainAfterExit=yes",
+            "--property=RuntimeMaxSec=45",
+            "--property=TimeoutStopSec=2",
+            &stdout,
+            &stderr,
+            "/run/current-system/sw/bin/xen-lab-domain-create",
+            &format!("/inputs/{json_name}"),
+            &requested.to_string(),
+        ],
+        5,
+    )?;
+    record(run, &format!("{name}-create-start"), &start)?;
+    let node = format!("/local/domain/{backend}/backend/vif/{requested}/0/frontend");
+    let expected = format!("/local/domain/{requested}/device/vif/0");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        check_alive(child)?;
+        let frontend = rpc.exec(&["xenstore-read", &node], 5)?;
+        if frontend["code"] == 0
+            && frontend["stdout"]
+                .as_str()
+                .is_some_and(|value| value.trim() == expected)
+        {
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "native client {name} never published its frontend: {frontend}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let domain = network_domain(rpc, name)?;
+    ensure!(
+        domain == requested,
+        "native toolstack domain differs from requested ID"
+    );
+    let handle = network_command(rpc, &["attach", &domain.to_string()])?;
+    ensure!(
+        handle > 0,
+        "backend rejected explicit peer {domain}: {handle}"
+    );
+    loop {
+        check_alive(child)?;
+        let status = rpc.checked(
+            &[
+                "systemctl",
+                "show",
+                &unit,
+                "-p",
+                "SubState",
+                "-p",
+                "ExecMainStatus",
+                "-p",
+                "ExecMainCode",
+            ],
+            5,
+        )?;
+        let text = status["stdout"].as_str().unwrap_or_default();
+        if text.contains("SubState=exited")
+            && text.contains("ExecMainCode=1")
+            && text.contains("ExecMainStatus=0")
+        {
+            record(run, &format!("{name}-create-complete"), &status)?;
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "native libxl client creation did not complete: {status}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let configured = rpc.checked(&["xl", "list", "-l", name], 5)?;
+    record(run, &format!("{name}-configured"), &configured)?;
+    record(
+        run,
+        &format!("{name}-lease"),
+        &json!({"domain":domain,"handle":handle,"requested":requested,"hostile":hostile}),
+    )?;
+    Ok(NetworkClient {
+        name: name.into(),
+        domain,
+        backend,
+        handle: handle as u32,
+    })
+}
+
+/// Require client-side byte exchange as well as backend-side completion. A
+/// shutdown or previous-cycle marker alone cannot establish connectivity.
+fn network_client_pass(
+    run: &Path,
+    rpc: &mut Channel,
+    child: &mut ManagedChild,
+    client: &NetworkClient,
+) -> Result<()> {
+    let path = format!("/lab/xen-console/guest-{name}.log", name = client.name);
+    let text = network_wait_text(rpc, child, &path, "NET_LINUX_CLIENT_PASS", 45)?;
+    ensure!(
+        text.contains("NET_CLIENT_PASS packets=600") && !text.contains("Kernel panic"),
+        "client packet exchange failed: {text}"
+    );
+    fs::write(
+        run.join(format!("{name}-console.txt", name = client.name)),
+        text,
+    )?;
+    let marker = format!(
+        "NETBACK_CLIENT_PASS peer={peer} handle={handle} packets=600",
+        peer = client.domain,
+        handle = client.handle
+    );
+    network_wait_text(
+        rpc,
+        child,
+        "/lab/xen-console/guest-pvh-smoke.log",
+        &marker,
+        5,
+    )?;
+    Ok(())
+}
+
+/// Reconcile positive backend retirement before destroying/recreating a domain.
+/// An already-closed response is accepted only with that exact handle's recorded
+/// successful release, never by assuming an error means cleanup completed.
+fn network_retire(
+    run: &Path,
+    rpc: &mut Channel,
+    child: &mut ManagedChild,
+    client: &NetworkClient,
+) -> Result<()> {
+    let result = network_command(rpc, &["detach", &client.handle.to_string()])?;
+    ensure!(
+        result == 0 || result == -22,
+        "interface retirement failed: {result}"
+    );
+    let marker = format!(
+        "XEN_NETBACK_RELEASED handle={handle} maps=0 ports=0",
+        handle = client.handle
+    );
+    let text = network_wait_text(
+        rpc,
+        child,
+        "/lab/xen-console/guest-pvh-smoke.log",
+        &marker,
+        5,
+    )?;
+    fs::write(
+        run.join(format!("retired-{handle}.txt", handle = client.handle)),
+        text,
+    )?;
+    // libxl_device.c's driver-domain removal waits for its hotplug manager
+    // to remove the backend path. This minimal guest has no Linux hotplug
+    // daemon: the trusted controller owns that record cleanup after positive
+    // lease retirement, never as a substitute for withdrawing real resources.
+    let back = format!(
+        "/local/domain/{backend}/backend/vif/{peer}/0",
+        backend = client.backend,
+        peer = client.domain
+    );
+    let state = rpc.checked(&["xenstore-read", &format!("{back}/state")], 5)?;
+    ensure!(
+        state["stdout"]
+            .as_str()
+            .is_some_and(|text| text.trim() == "6"),
+        "retired backend did not publish Closed"
+    );
+    let frontend = rpc.checked(&["xenstore-read", &format!("{back}/frontend")], 5)?;
+    let expected = format!("/local/domain/{peer}/device/vif/0", peer = client.domain);
+    ensure!(
+        frontend["stdout"]
+            .as_str()
+            .is_some_and(|text| text.trim() == expected),
+        "retired backend record belongs to another frontend"
+    );
+    let removed = rpc.checked(&["xenstore-rm", &back], 5)?;
+    record(
+        run,
+        &format!("{name}-backend-record-removed", name = client.name),
+        &removed,
+    )?;
+    let destroyed = rpc.checked(&["xl", "destroy", &client.name], 10)?;
+    record(
+        run,
+        &format!("{name}-destroy", name = client.name),
+        &destroyed,
+    )
+}
+
+/// Exercise simultaneous normal Linux frontends, a paused peer, malformed ring
+/// input, capacity retention, then a fresh guest reusing a retired domain ID.
+/// Creation always uses upstream libxl; old leases retire before ID reuse.
+fn netback_scenario(
+    options: &Options,
+    run: &Path,
+    summary: &mut Value,
+    rpc: &mut Channel,
+    child: &mut ManagedChild,
+) -> Result<()> {
+    stage(run, summary, "netback-clients")?;
+    network_wait_text(rpc, child, "/lab/peer.log", "NET_CONTROL_READY", 10)?;
+    let backend = network_domain(rpc, "pvh-smoke")?;
+    let a = network_create(run, rpc, child, backend, "net-client-a", 42, None)?;
+    let b = network_create(run, rpc, child, backend, "net-client-b", 43, None)?;
+    let stalled = network_create(run, rpc, child, backend, "net-stalled", 44, None)?;
+    let hostile_mode = if options.net_case == "counter-overrun" {
+        2
+    } else {
+        1
+    };
+    let hostile = network_create(
+        run,
+        rpc,
+        child,
+        backend,
+        "net-hostile",
+        45,
+        Some(hostile_mode),
+    )?;
+    assertion(
+        summary,
+        "fixed backend capacity includes pending clients",
+        network_command(rpc, &["attach", "999"])? == -16,
+    )?;
+    rpc.checked(&["xl", "unpause", &hostile.name], 5)?;
+    let fault = network_wait_text(
+        rpc,
+        child,
+        "/lab/xen-console/guest-pvh-smoke.log",
+        &format!(
+            "NETBACK_CLIENT_FAULT peer={peer} handle={handle}",
+            peer = hostile.domain,
+            handle = hostile.handle
+        ),
+        10,
+    )?;
+    fs::write(run.join("hostile-rejection-console.txt"), &fault)?;
+    assertion(
+        summary,
+        "malformed peer quarantined before healthy clients run",
+        fault.contains("NETBACK_CLIENT_FAULT"),
+    )?;
+    rpc.checked(&["xl", "unpause", &a.name], 5)?;
+    rpc.checked(&["xl", "unpause", &b.name], 5)?;
+    network_client_pass(run, rpc, child, &a)?;
+    network_client_pass(run, rpc, child, &b)?;
+    let paused = rpc.checked(&["xl", "list", &stalled.name], 5)?;
+    record(run, "stalled-client-state", &paused)?;
+    let text = paused["stdout"].as_str().unwrap_or_default();
+    let still_paused = text
+        .lines()
+        .find(|line| line.starts_with(&format!("{name} ", name = stalled.name)))
+        .and_then(|line| line.split_whitespace().nth(4))
+        .is_some_and(|flags| flags.contains('p'));
+    assertion(
+        summary,
+        "two healthy clients finish while another remains paused and one quarantined",
+        still_paused,
+    )?;
+    let started = Instant::now();
+    network_retire(run, rpc, child, &stalled)?;
+    assertion(
+        summary,
+        "paused peer retirement does not await guest cooperation",
+        started.elapsed() < Duration::from_secs(3),
+    )?;
+    network_retire(run, rpc, child, &a)?;
+    network_retire(run, rpc, child, &b)?;
+    assertion(
+        summary,
+        "quarantined peer stays charged after other slots free",
+        network_command(rpc, &["attach", &hostile.domain.to_string()])? == -16,
+    )?;
+    // Pinned Xen 4.20.4 libxl_internal.h uses a 60-second recent-domid
+    // exclusion. Honor it rather than changing the history or reuse policy.
+    // Two seconds cover its whole-second timestamp comparison. Keep teardown
+    // and cancellation responsive while the otherwise idle lab waits.
+    stage(run, summary, "netback-domain-reuse-cooldown")?;
+    let deadline = Instant::now() + Duration::from_secs(62);
+    while Instant::now() < deadline {
+        check_alive(child)?;
+        thread::sleep(Duration::from_millis(100));
+    }
+    stage(run, summary, "netback-domain-reuse")?;
+    let reused = network_create(run, rpc, child, backend, "net-reuse", a.domain, None)?;
+    assertion(
+        summary,
+        "actual Xen domain ID reused with a fresh local lifetime",
+        reused.domain == a.domain && reused.handle != a.handle,
+    )?;
+    let offers = network_text(rpc, "/lab/xen-console/guest-pvh-smoke.log")?;
+    let slot_for = |handle: u32| -> Result<usize> {
+        let marker = format!(
+            "XEN_NETBACK_OFFER peer={peer} handle={handle} slot=",
+            peer = a.domain
+        );
+        let line = offers
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(&marker))
+            .context("missing exact backend slot offer")?;
+        line.trim().parse().context("backend slot index")
+    };
+    assertion(
+        summary,
+        "new lifetime reuses a safely retired mapping slot",
+        slot_for(a.handle)? == slot_for(reused.handle)?,
+    )?;
+    assertion(
+        summary,
+        "retired handle cannot access replacement peer",
+        network_command(rpc, &["probe", &a.handle.to_string()])? == -22,
+    )?;
+    rpc.checked(&["xl", "unpause", &reused.name], 5)?;
+    network_client_pass(run, rpc, child, &reused)?;
+    network_retire(run, rpc, child, &reused)?;
+    assertion(
+        summary,
+        "controller completes only after usable leases retire",
+        network_command(rpc, &["stop"])? == 0,
+    )?;
+    // The hostile peer's ID remains reserved until backend domain teardown. Its
+    // mappings are deliberately retained and cannot be silently reused here.
+    record(
+        run,
+        "netback-acceptance",
+        &json!({"clients":[a.domain,b.domain],"stalled":stalled.domain,"quarantined":hostile.domain,"hostile_mode":hostile_mode,"reused_domain":reused.domain,"old_handle":a.handle,"new_handle":reused.handle,"packets":1800}),
+    )
+}
+
+/// Tear down only private lab units/domains after the backend owner is destroyed.
+/// This is also the bounded recovery path for a failed/incomplete fixture run.
+fn netback_cleanup(rpc: &mut Channel) {
+    for name in [
+        "net-client-a",
+        "net-client-b",
+        "net-stalled",
+        "net-hostile",
+        "net-reuse",
+    ] {
+        let _ = rpc.exec(&["systemctl", "stop", &format!("lab-net-{name}")], 5);
+        let _ = rpc.exec(&["xl", "destroy", name], 5);
+    }
 }
 
 #[cfg(test)]
@@ -1365,6 +1970,17 @@ mod option_tests {
         .unwrap();
         assert!(options.disk_read_only);
         assert_eq!(options.memory_mib, 16);
+    }
+
+    /// Network failure cases cannot accidentally select another guest mode.
+    #[test]
+    fn network_cases_preserve_explicit_scope() {
+        let parse =
+            |args: &[&str]| Options::parse(args.iter().map(|value| (*value).into()).collect());
+        assert!(parse(&["--guest", "netfront", "--net-case", "retain-grant"]).is_ok());
+        assert!(parse(&["--guest", "netback", "--net-case", "counter-overrun"]).is_ok());
+        assert!(parse(&["--guest", "netback", "--net-case", "retain-grant"]).is_err());
+        assert!(parse(&["--guest", "netfront", "--net-case", "counter-overrun"]).is_err());
     }
 
     #[test]

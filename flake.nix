@@ -15,7 +15,7 @@
         targets = [ "x86_64-unknown-none" "x86_64-unknown-linux-musl" ];
       };
       hermit = import ./nix/hermit.nix { inherit pkgs inputs; toolchain = hermitToolchain; };
-      assets = import ./nix/lab.nix { inherit pkgs nixpkgs system; };
+      assets = import ./nix/lab.nix { inherit pkgs nixpkgs system fixtures; };
       fixtures = import ./nix/fixtures.nix { inherit pkgs hermit; toolchain = hermitToolchain; };
     in {
       lib.${system} = {
@@ -41,6 +41,10 @@
         ipc-peer = fixtures.peer;
         hermit-netfront = fixtures.netfront;
         net-peer = fixtures.netPeer;
+        net-control = fixtures.netControl;
+        hermit-netback = fixtures.netback;
+        hermit-net-hostile = fixtures.netHostile;
+        domain-create = fixtures.domainTool;
         hermit-kernel = hermit.kernel;
         hermit-sources = pkgs.runCommand "hermit-xen-sources" {} ''
           cp -r ${hermit.sources} $out

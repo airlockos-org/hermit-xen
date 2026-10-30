@@ -118,7 +118,7 @@ HERMIT_XEN_VERUS_ROOT=/path/to/verus-x86-linux cargo run -- verify
 ```
 
 The command checks the release identity and verifies the executable
-`xen-store-protocol` and `xen-net-protocol` crates and their proof dependencies
+`xen-guest-core`, `xen-store-protocol` and `xen-net-protocol` crates and their proof dependencies
 with their reviewed locked manifests.
 Ordinary builds compile the same bodies with ghost code erased. The crate's lock
 matches the kernel's proof-macro dependencies. Source contracts specify exact
@@ -143,29 +143,66 @@ and aborted visibility, notification/removal and replacement subscriptions. The 
 and therefore is not the Hermit guest adapter.
 
 
-## Raw netfront Ethernet fixture
+## Native Ethernet and lifecycle fixtures
 
-Build the explicit network fixtures and lab image, then run:
+Prepare the network artifacts together, then run the distinct scenarios:
 
 ```sh
-nix build .#lab .#hermit-netfront .#net-peer --no-link
+nix build .#lab .#hermit-netfront .#net-peer .#hermit-netback .#net-control .#hermit-net-hostile --no-link
 cargo run -- test --guest netfront --cycles 2
+cargo run -- test --guest netfront --net-case retain-grant
+cargo run -- test --guest netback
+cargo run -- test --guest netback --net-case counter-overrun
 ```
 
-The controller binds a Linux AF_PACKET peer to a dedicated native netback vif
-before unpausing Hermit. It records the standard hotplug acknowledgement without
-attaching a bridge or configuring an IP route. Both peers compare 600 varied
-Ethernet frames across multiple ring rotations, and acceptance requires explicit
-XenBus close, grant withdrawal and a successful peer exit. The guest has one
-netfront attachment per boot; this fixture does not establish reconnect,
-netback/multiple-client acceptance or firewall forwarding.
+Netfront exchanges 600 varied Ethernet frames per attachment with an unmodified
+Linux netback driver, closes and withdraws every grant, then reconnects for a
+second complete exchange in the same guest. The retained-grant case deliberately
+keeps a TX mapping alive after acknowledgement: deadline failure must prohibit
+page reuse or reopening, and the peer explicitly withdraws its diagnostic map.
 
-The netif core verifies native descriptor byte correspondence and bounds,
-frontend counter ownership/occupancy and rollover, exact toolstack link matching,
-volatile interface admission/retirement and page-loan transitions. TX completion
-never permits buffer reuse before successful revoke. Idle RX loans have no
-packet-arrival deadline; completion starts a bounded reclamation budget. A
-stalled map is quarantined rather than spun on in the data path. Clock, Xen,
-volatile copying, atomics, event channels and the driver-to-page correspondence
-remain explicit trusted effects; kernel compilation alone proves no live packet
-exchange. Ordinary Nix ring checks also execute both cores' host tests.
+Netback uses ordinary Linux netfront drivers in two simultaneous guests, while
+one paused guest retains a pending lease and a hostile frontend violates either
+negotiated flags or ring occupancy. Work and retained resources are bounded per
+client. The controller tests admission exhaustion and quarantine retention,
+retires usable leases, then creates a fresh Linux guest with a previously used
+actual Xen domain ID. A stale local handle must be rejected after the mapping
+slot is reused, and the new guest must complete its own 600-frame exchange.
+
+The native domain-creation helper binds the exact lab Xen SDK and calls upstream
+libxl with native JSON produced by `xl create -n`. It selects a requested free
+ID and honors libxl's default 60-second recent-ID exclusion before reuse; it
+does not patch the hypervisor allocator or replace Xen/libxl. The trusted
+controller observes actual toolstack identity, authorizes that exact frontend,
+and confirms retirement before destruction or recreation. A domid alone is not
+an incarnation; production Qubes lifecycle integration must enforce the same
+lease boundary. A quarantined peer's ID remains reserved until backend teardown.
+The minimal driver guest has no Linux hotplug daemon. After positive resource
+release and exact Closed/frontend-record checks, the trusted lab controller
+removes that lease's backend record, fulfilling libxl's driver-domain hotplug
+cleanup contract before destroying the frontend. Production lifecycle integration
+must supply that cleanup through its existing authority as well.
+
+All network fixtures use isolated native interfaces without a bridge, route or
+IP forwarding. Codec/counter/resource/lifecycle proofs execute production bodies;
+Xen, physical mappings/coherence, volatile/atomic effects, events, scheduling and
+adapter-to-resource correspondence remain explicit trusted boundaries. Fixture
+mutation hooks compile only with `xen-net-selftest` and intentionally manufacture
+invalid remote input; they are absent from normal kernels. The `lab` transport
+feature similarly exposes only explicit diagnostic grant retention to lab tools.
+
+`xen-guest-core` shares fixed slot charging, nonreused scoped identities and safe
+retirement between IPC and netif. Runtime origins are stable single-use Rust
+objects; ordinary claims cannot construct a runtime token. Clipboard's application
+admission and heap ledgers retain their separate responsibilities. Nix ring checks
+also run the standalone cores' host tests. Keep ordinary IPC/block regressions
+alongside these scenarios; source snapshots and machine-readable evidence must
+identify the exact parent and all fork sources being exercised.
+
+Clipboard's existing core/service host regressions can use an isolated projection
+of those source crates and the candidate `xen-transport`, without changing the
+Airlock checkout or its pin. Record the original Airlock revision/diff and the
+projected source hashes with that receipt. Native clipboard checks and the live
+multi-endpoint IPC scenarios cover their respective boundaries; they do not
+establish GUI behavior or a physical Airlock deployment. A later pin/deployment
+still follows Airlock's whole-machine approval and verification workflow.

@@ -9,5 +9,6 @@ readme = "README.md"
 [features]
 hermit = []
 linux = ["dep:libc"]
+lab = ["linux"]
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { version = "0.2", optional = true }

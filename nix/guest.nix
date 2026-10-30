@@ -1,5 +1,11 @@
-{ pkgs }:
+{ pkgs, netPeer ? null }:
 let
+  modules = pkgs.makeModulesClosure {
+    kernel = pkgs.linuxPackages.kernel.modules;
+    rootModules = [ "xen-netfront" "af_packet" ];
+    firmware = pkgs.runCommand "xen-netfront-no-firmware" {} "mkdir -p $out/lib/firmware";
+    allowMissing = false;
+  };
   init = pkgs.writeScript "pvh-smoke-init" ''
     #!/bin/sh
     set -eu
@@ -21,6 +27,12 @@ let
     echo 'PVH_SMOKE_ASSERT arithmetic=42'
     test "$((6 * 7))" = 42 || { echo PVH_SMOKE_FAIL; poweroff -f; }
     echo 'PVH_SMOKE_PASS'
+    ${pkgs.lib.optionalString (netPeer != null) ''
+      /sbin/modprobe xen-netfront
+      /sbin/modprobe af_packet
+      /net-peer client eth0
+      echo NET_LINUX_CLIENT_PASS
+    ''}
     sync
     poweroff -f
     sleep 60
@@ -29,5 +41,9 @@ in pkgs.makeInitrd {
   contents = [
     { object = init; symlink = "/init"; }
     { object = "${pkgs.pkgsStatic.busybox}/bin"; symlink = "/bin"; }
+  ] ++ pkgs.lib.optionals (netPeer != null) [
+    { object = "${modules}/lib/modules"; symlink = "/lib/modules"; }
+    { object = "${pkgs.kmod}/bin/modprobe"; symlink = "/sbin/modprobe"; }
+    { object = "${netPeer}/bin/xen-net-peer"; symlink = "/net-peer"; }
   ];
 }

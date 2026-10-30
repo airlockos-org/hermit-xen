@@ -1,9 +1,10 @@
-{ pkgs, nixpkgs, system }:
+{ pkgs, nixpkgs, system, fixtures }:
 let
       guest = import ./guest.nix { inherit pkgs; };
+      networkGuest = import ./guest.nix { inherit pkgs; netPeer = fixtures.netPeer; };
       dom0 = nixpkgs.lib.nixosSystem {
         inherit system;
-        modules = [ ./dom0.nix ];
+        modules = [ ./dom0.nix { virtualisation.xen.package = pkgs.xen; environment.systemPackages = [ fixtures.domainTool ]; } ];
       };
       cfg = dom0.config;
       xen = cfg.virtualisation.xen.package;
@@ -31,6 +32,7 @@ let
         { name = "boot.iso"; path = iso; }
         { name = "guest-kernel"; path = "${pkgs.linuxPackages.kernel}/bzImage"; }
         { name = "guest-initrd"; path = "${guest}/initrd"; }
+        { name = "network-guest-initrd"; path = "${networkGuest}/initrd"; }
         { name = "qemu"; path = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64"; }
         { name = "versions.json"; path = pkgs.writeText "lab-versions.json" (builtins.toJSON {
           nixpkgs = nixpkgs.rev;

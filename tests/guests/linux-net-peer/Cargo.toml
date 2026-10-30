@@ -6,5 +6,6 @@ publish = false
 [workspace]
 [dependencies]
 libc = "0.2"
+xen-transport = { path = "../../../crates/xen-transport", features = ["lab"] }
 [profile.release]
 debug = 2

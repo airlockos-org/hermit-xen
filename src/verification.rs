@@ -39,7 +39,7 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     let mut paths = vec![tools];
     paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
     let path = env::join_paths(paths)?;
-    for protocol in ["xen-store-protocol", "xen-net-protocol"] {
+    for protocol in ["xen-guest-core", "xen-store-protocol", "xen-net-protocol"] {
         let manifest = format!("vendor/rust-vmm-xen/{protocol}/Cargo.toml");
         let status = Command::new("cargo")
             .current_dir(root)

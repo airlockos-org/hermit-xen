@@ -13,4 +13,12 @@ name = "xen-net-peer"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "xen-transport",
+]
+
+[[package]]
+name = "xen-transport"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]

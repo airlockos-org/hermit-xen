@@ -4,6 +4,9 @@ use crate::{ALIVE_OFFSET, Backend, Error, Offer, Page, Peer};
 use std::{io, os::fd::AsRawFd, time::Instant};
 mod event;
 mod grant;
+
+#[cfg(feature = "lab")]
+pub mod diagnostics;
 use event::Events as UnixEventChannelInterface;
 use grant::GrantPage;
 fn platform(e: io::Error) -> Error {
