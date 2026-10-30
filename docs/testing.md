@@ -109,6 +109,23 @@ single shared grant-table mapping. Failed I/O poisons further access; failed
 revocation quarantines pages until domain destruction. Reopening requires a
 fresh domain. A backend must implement cache flush for durable publication.
 
+## XenStore verification
+
+Use an explicitly prepared Verus distribution matching `verus.json`:
+
+```sh
+HERMIT_XEN_VERUS_ROOT=/path/to/verus-x86-linux cargo run -- verify
+```
+
+The command checks the release identity and verifies the executable
+`xen-store-protocol` crate and proof dependencies with its own locked manifest.
+Ordinary builds compile the same bodies with ghost code erased. The crate's lock
+matches the kernel's proof-macro dependencies. Source contracts specify exact
+request/reply byte correspondence, state failure behavior, finite parser work
+and ring plans; runtime I/O assumptions are documented beside the Hermit adapter.
+The callback and raw Xen effects remain unverified. This is not a proof of Xen,
+interrupts, physical mappings or the complete block/network driver.
+
 The block frontend uses the shared `xen::io::store` guest client for discovery
 and negotiation. Its host tests cover protocol-sized streaming, asynchronous
 watch dispatch, transaction errors and poisoned connections. Hermit supplies

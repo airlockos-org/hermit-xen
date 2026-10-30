@@ -1,5 +1,6 @@
 mod protocol;
 mod runner;
+mod verification;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
@@ -55,7 +56,7 @@ fn run() -> Result<()> {
     }
     if command == "help" || command == "--help" {
         println!(
-            "cargo run -- doctor|build|test|logs|reset\n\
+            "cargo run -- doctor|build|test|verify|logs|reset\n\
                   test [--guest linux|hermit|ipc|service|block] [--peer PATH] [--peer-expect TEXT] [--ipc-case normal|malformed|peer-failure] [--cycles N] [--kernel PATH] [--initrd PATH|none] [--cmdline TEXT] [--expect TEXT] [--disk-mib N] [--disk-access rw|ro] [--memory-mib N] [--timeout SECONDS] [--repeat N] [--no-build]\n\
                   Every test boots real Xen under KVM. Logs: .lab/runs/<UTC timestamp>-<pid>/"
         );
@@ -95,6 +96,7 @@ fn run() -> Result<()> {
     }
     let _ = fs::remove_file(".lab/cancel");
     match command.as_str() {
+        "verify" => verification::run(&root),
         "doctor" => doctor(),
         "build" => build(),
         "test" => {

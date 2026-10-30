@@ -8,7 +8,7 @@ let
       mkdir -p $out
       cp ${./hermit-deps.lock} $out/Cargo.lock
     '';
-    hash = "sha256-a+TFGXWniYXjmisqGfgwgUERFDgHAvCPoApVBZOMkRU=";
+    hash = "sha256-geYsgya1tGjFb8zJ9wp6pePvNXO3yUPaycvmo8ahFzA=";
   };
   # The parent Git tree pins these two submodules. No fetched fallback or patches.
   sources = pkgs.lib.fileset.toSource {
@@ -37,6 +37,7 @@ let
       [workspace]
       resolver = "2"
       members = ["xen", "xen-sys", "xen-bindings"]
+      exclude = ["xen-store-protocol"]
       TOML
       rm -f Cargo.lock
       cargo generate-lockfile --offline
