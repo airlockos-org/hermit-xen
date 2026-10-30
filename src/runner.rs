@@ -710,6 +710,9 @@ fn smoke(
     )?;
     if options.guest == "block" {
         for marker in [
+            "XENSTORE_SHARED_PASS",
+            "XENSTORE_TRANSACTION_PASS",
+            "XENSTORE_WATCH_PASS",
             "HERMIT_XEN_PVH_ENTRY",
             "XEN_PVCLOCK_READY",
             "XEN_EVENTS_READY",

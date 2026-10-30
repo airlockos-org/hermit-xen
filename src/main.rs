@@ -62,6 +62,9 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
+    if command == "verify" {
+        return verification::run(&root);
+    }
     if command == "reset" {
         fs::write(".lab/cancel", b"reset requested\n")?;
     }
@@ -96,7 +99,6 @@ fn run() -> Result<()> {
     }
     let _ = fs::remove_file(".lab/cancel");
     match command.as_str() {
-        "verify" => verification::run(&root),
         "doctor" => doctor(),
         "build" => build(),
         "test" => {

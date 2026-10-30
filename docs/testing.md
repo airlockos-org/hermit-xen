@@ -129,8 +129,14 @@ interrupts, physical mappings or the complete block/network driver.
 The block frontend uses the shared `xen::io::store` guest client for discovery
 and negotiation. Its host tests cover protocol-sized streaming, asynchronous
 watch dispatch, transaction errors and poisoned connections. Hermit supplies
-exclusive connection ownership and absolute exchange deadlines. The runtime
-adapter currently serves block discovery only; multiple device owners and
-network-device negotiation must share that connection rather than independently
-opening its rings. The upstream `xen-store` crate uses Unix sockets and threads
+exclusive connection ownership and absolute exchange deadlines. The runtime retains one connection across kernel device handles. Concurrent or
+reentrant exchanges return Busy instead of spinning across a sleeping owner.
+Transaction scopes explicitly commit/abort under one absolute deadline; uncertain
+cleanup quarantines the stream. Watch hints are coalesced in a bounded mailbox,
+and a dropped subscription remains charged until acknowledged removal or domain
+teardown. Block XenBus waits use these watches rather than timed polling.
+
+The block fixture explicitly enables `xen-store-selftest`; normal application
+kernels do not. Its acceptance markers cover shared handles/reentry, committed
+and aborted visibility, notification/removal and replacement subscriptions. The upstream `xen-store` crate uses Unix sockets and threads
 and therefore is not the Hermit guest adapter.

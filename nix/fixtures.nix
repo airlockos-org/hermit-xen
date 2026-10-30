@@ -23,6 +23,7 @@ let
     src = fixtureSource "hermit-block" transport;
     manifestPath = "tests/guests/hermit-block/Cargo.toml";
     bin = "hermit-xen-block";
+    kernelFeatures = [ "xen-store-selftest" ];
   };
   peer = pkgs.stdenv.mkDerivation {
     name = "xen-ipc-peer";
