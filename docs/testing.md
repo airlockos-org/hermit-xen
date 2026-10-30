@@ -108,3 +108,12 @@ It uses a fixed private bounce page, distinct block/IPC grant references and a
 single shared grant-table mapping. Failed I/O poisons further access; failed
 revocation quarantines pages until domain destruction. Reopening requires a
 fresh domain. A backend must implement cache flush for durable publication.
+
+The block frontend uses the shared `xen::io::store` guest client for discovery
+and negotiation. Its host tests cover protocol-sized streaming, asynchronous
+watch dispatch, transaction errors and poisoned connections. Hermit supplies
+exclusive connection ownership and absolute exchange deadlines. The runtime
+adapter currently serves block discovery only; multiple device owners and
+network-device negotiation must share that connection rather than independently
+opening its rings. The upstream `xen-store` crate uses Unix sockets and threads
+and therefore is not the Hermit guest adapter.
