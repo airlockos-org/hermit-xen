@@ -4,6 +4,8 @@ use crate::{Backend, Channel, Error, Offer, Page, Peer};
 pub mod endpoint;
 
 pub mod block;
+
+pub mod netfront;
 unsafe extern "C" {
     fn sys_xen_open(peer: u16) -> i32;
     fn sys_xen_tx() -> usize;

@@ -14,13 +14,17 @@
   boot.initrd.systemd.enable = true;
   boot.kernelPackages = pkgs.linuxPackages;
   boot.initrd.availableKernelModules = [ "virtio_pci" "virtio_console" "9p" "9pnet_virtio" ];
-  boot.kernelModules = [ "virtio_console" "9pnet_virtio" "xen_gntalloc" "xen_gntdev" "xen_evtchn" "xen-blkback" "loop" ];
+  boot.kernelModules = [ "virtio_console" "9pnet_virtio" "xen_gntalloc" "xen_gntdev" "xen_evtchn" "xen-blkback" "xen-netback" "loop" ];
   virtualisation.xen = {
     enable = true;
     boot.params = [ "console=com1" "com1=115200,8n1" "noreboot" "iommu=off" ];
     dom0Resources = { memory = 4096; maxMemory = 4096; maxVCPUs = 2; };
     trace = true;
   };
+  # The network fixture owns an isolated netdev without a bridge or IP route.
+  # The controller explicitly records hotplug readiness once its packet socket
+  # is bound, in place of the normal bridge-attachment hotplug script.
+  environment.etc."xen/scripts/true".source = "${pkgs.coreutils}/bin/true";
   fileSystems."/lab" = {
     device = "artifacts";
     fsType = "9p";

@@ -25,19 +25,27 @@ let
     bin = "hermit-xen-block";
     kernelFeatures = [ "xen-store-selftest" ];
   };
-  peer = pkgs.stdenv.mkDerivation {
-    name = "xen-ipc-peer";
-    src = fixtureSource "linux-peer" (transport ++ [ ../tests/guests/schema.rs ]);
+  netfront = hermit.buildApplication {
+    src = fixtureSource "hermit-netfront" (transport ++ [ ../tests/guests/net_frames.rs ]);
+    manifestPath = "tests/guests/hermit-netfront/Cargo.toml";
+    bin = "hermit-xen-netfront";
+  };
+  linuxPeer = name: bin: extra: pkgs.stdenv.mkDerivation {
+    name = bin;
+    src = fixtureSource name extra;
     nativeBuildInputs = [ toolchain ];
     dontConfigure = true;
     buildPhase = ''
       ${hermit.setup}
       export RUSTFLAGS='-Ctarget-feature=+crt-static -Clinker=rust-lld'
-      cargo build --locked --manifest-path tests/guests/linux-peer/Cargo.toml --target x86_64-unknown-linux-musl --release
+      cargo build --locked --manifest-path tests/guests/${name}/Cargo.toml --target x86_64-unknown-linux-musl --release
     '';
     installPhase = ''
       mkdir -p $out/bin
-      cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/xen-ipc-peer" $out/bin/
+      cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/${bin}" $out/bin/
     '';
   };
-in { inherit smoke ipc block peer; }
+  peer = linuxPeer "linux-peer" "xen-ipc-peer" (transport ++ [ ../tests/guests/schema.rs ]);
+  netPeer = linuxPeer "linux-net-peer" "xen-net-peer" [ ../tests/guests/net_frames.rs ];
+
+in { inherit smoke ipc block peer netfront netPeer; }

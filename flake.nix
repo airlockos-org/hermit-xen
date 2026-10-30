@@ -39,6 +39,8 @@
         hermit-ipc = fixtures.ipc;
         hermit-block = fixtures.block;
         ipc-peer = fixtures.peer;
+        hermit-netfront = fixtures.netfront;
+        net-peer = fixtures.netPeer;
         hermit-kernel = hermit.kernel;
         hermit-sources = pkgs.runCommand "hermit-xen-sources" {} ''
           cp -r ${hermit.sources} $out

@@ -39,8 +39,11 @@ impl Options {
             .map(|a| a[1].as_str())
             .unwrap_or("linux");
         ensure!(
-            matches!(guest, "linux" | "hermit" | "ipc" | "service" | "block"),
-            "--guest must be linux, hermit, ipc, service or block"
+            matches!(
+                guest,
+                "linux" | "hermit" | "ipc" | "service" | "block" | "netfront"
+            ),
+            "--guest must be linux, hermit, ipc, service, block or netfront"
         );
         let hermit = guest != "linux";
         let mut result = Self {
@@ -60,6 +63,8 @@ impl Options {
             .into(),
             expect: if guest == "service" {
                 "SERVICE_PASS"
+            } else if guest == "netfront" {
+                "HERMIT_NETFRONT_PASS"
             } else if guest == "block" {
                 "HERMIT_BLOCK_PASS"
             } else if guest == "ipc" {
@@ -254,6 +259,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
             crate::build_package_to(
                 if options.guest == "ipc" {
                     "hermit-ipc"
+                } else if options.guest == "netfront" {
+                    "hermit-netfront"
                 } else if options.guest == "block" {
                     "hermit-block"
                 } else {
@@ -266,6 +273,9 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
     if options.guest == "ipc" && !options.no_build {
         crate::build_package_to("ipc-peer", &run.join("peer-build.log"))?;
     }
+    if options.guest == "netfront" && !options.no_build {
+        crate::build_package_to("net-peer", &run.join("peer-build.log"))?;
+    }
     let lab = fs::canonicalize(".lab/build/lab").context("build the lab first")?;
     fs::copy("flake.lock", run.join("flake.lock"))?;
     fs::write(run.join("lab-path.txt"), lab.to_string_lossy().as_bytes())?;
@@ -275,6 +285,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
     let kernel = options.kernel.clone().unwrap_or_else(|| {
         if options.guest == "ipc" {
             PathBuf::from(".lab/build/hermit-ipc/kernel.elf")
+        } else if options.guest == "netfront" {
+            PathBuf::from(".lab/build/hermit-netfront/kernel.elf")
         } else if options.guest == "block" {
             PathBuf::from(".lab/build/hermit-block/kernel.elf")
         } else if options.guest == "hermit" {
@@ -294,6 +306,12 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
         fs::copy(peer, run.join("ipc-peer"))?;
         diagnostic_command(run, "peer-sha256", "sha256sum", &["ipc-peer"]);
     }
+    if options.guest == "netfront" {
+        let peer = Path::new(".lab/build/net-peer/bin/xen-net-peer");
+        fs::copy(peer, inputs.join("net-peer"))?;
+        fs::copy(peer, run.join("net-peer"))?;
+        diagnostic_command(run, "peer-sha256", "sha256sum", &["net-peer"]);
+    }
     if options.guest != "linux" {
         fs::copy(&kernel, run.join("kernel.elf"))?;
         fs::write(
@@ -304,6 +322,8 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
             fs::copy(
                 if options.guest == "ipc" {
                     ".lab/build/hermit-ipc/provenance.json"
+                } else if options.guest == "netfront" {
+                    ".lab/build/hermit-netfront/provenance.json"
                 } else if options.guest == "block" {
                     ".lab/build/hermit-block/provenance.json"
                 } else {
@@ -330,6 +350,11 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
         let access = if options.disk_read_only { "ro" } else { "rw" };
         format!("disk = ['format=raw, vdev=xvda, access={access}, backendtype=phy, target=/run/xen-lab-block.img']\n")
     });
+    let network = if options.guest == "netfront" {
+        "vif = ['mac=02:16:3e:00:00:42,script=/etc/xen/scripts/true']\n"
+    } else {
+        ""
+    };
     let cfg = format!(
         r#"name = 'pvh-smoke'
 type = 'pvh'
@@ -340,7 +365,7 @@ kernel = '/inputs/kernel'
 on_poweroff = 'preserve'
 on_reboot = 'preserve'
 on_crash = 'preserve'
-{disk}"#,
+{disk}{network}"#,
         memory = options.memory_mib,
         initrd = if has_initrd {
             "ramdisk = '/inputs/initrd'\n"
@@ -542,6 +567,9 @@ fn test_vm(
     if matches!(options.guest.as_str(), "ipc" | "service") {
         let _ = rpc.exec(&["systemctl", "stop", "lab-ipc-peer.service"], 5);
     }
+    if options.guest == "netfront" {
+        let _ = rpc.exec(&["systemctl", "stop", "lab-net-peer.service"], 5);
+    }
     if outcome.is_err() {
         let _ = rpc.exec(&["xl", "pause", "pvh-smoke"], 5);
     }
@@ -603,6 +631,9 @@ fn smoke(
             .contains("Domain-0"),
     )?;
     stage(run, summary, "pvh-create")?;
+    if options.guest == "netfront" {
+        rpc.checked(&["modprobe", "xen-netback"], 10)?;
+    }
     if let Some(size) = options.disk_mib {
         rpc.checked(&["modprobe", "xen-blkback"], 10)?;
         rpc.checked(&["modprobe", "loop"], 10)?;
@@ -639,6 +670,9 @@ fn smoke(
         "Xen guest memory matches requested allocation",
         memory == u64::from(options.memory_mib) * 1024,
     )?;
+    if options.guest == "netfront" {
+        netfront_start(run, rpc, child)?;
+    }
     rpc.checked(&["xl", "unpause", "pvh-smoke"], 5)?;
     if matches!(options.guest.as_str(), "ipc" | "service") {
         ipc_start(options, run, summary, rpc, child)?;
@@ -735,6 +769,9 @@ fn smoke(
                 console.contains("HERMIT_BLOCK_NO_DEVICE_PASS"),
             )?;
         }
+    }
+    if options.guest == "netfront" {
+        netfront_finish(run, summary, rpc, &console)?;
     }
     if options.guest == "hermit" {
         let mut cursor = 0;
@@ -1188,6 +1225,113 @@ fn check_ipc_fixture(options: &Options, summary: &mut Value, console: &str) -> R
             assertion(summary, marker, console.contains(marker))?;
         }
     }
+    Ok(())
+}
+
+/// Bind the isolated Linux packet peer before allowing the Hermit frontend to
+/// send. The service manager owns the process across controller failures.
+fn netfront_start(run: &Path, rpc: &mut Channel, child: &mut ManagedChild) -> Result<()> {
+    let domid = rpc.checked(&["xl", "domid", "pvh-smoke"], 5)?;
+    let domid: u16 = domid["stdout"]
+        .as_str()
+        .context("missing frontend domain")?
+        .trim()
+        .parse()?;
+    let interface = format!("vif{domid}.0");
+    let _ = rpc.exec(&["systemctl", "stop", "lab-net-peer.service"], 5);
+    let _ = rpc.exec(&["systemctl", "reset-failed", "lab-net-peer.service"], 5);
+    rpc.checked(&["rm", "-f", "/lab/net-peer.log"], 5)?;
+    let start = rpc.checked(
+        &[
+            "systemd-run",
+            "--unit=lab-net-peer",
+            "--property=Type=exec",
+            "--property=RemainAfterExit=yes",
+            "--property=RuntimeMaxSec=120",
+            "--property=TimeoutStopSec=2",
+            "--property=StandardOutput=append:/lab/net-peer.log",
+            "--property=StandardError=append:/lab/net-peer.log",
+            "/inputs/net-peer",
+            &interface,
+        ],
+        5,
+    )?;
+    record(run, "net-peer-start", &start)?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        check_alive(child)?;
+        let log = rpc.exec(&["cat", "/lab/net-peer.log"], 5)?;
+        if log["stdout"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("NET_PEER_READY")
+        {
+            break;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "Linux packet peer did not bind: {log}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    // Same standard hotplug completion that a normal bridge script publishes;
+    // this fixture uses only the bound netdev, with no bridge, route or IP stack.
+    let hotplug = format!("/local/domain/0/backend/vif/{domid}/0/hotplug-status");
+    let result = rpc.checked(&["xenstore-write", &hotplug, "connected"], 5)?;
+    record(run, "net-hotplug-ready", &result)
+}
+
+/// Require byte exchange on both peers, explicit grant teardown and native peer
+/// process success; a guest marker alone cannot pass the network fixture.
+fn netfront_finish(
+    run: &Path,
+    summary: &mut Value,
+    rpc: &mut Channel,
+    console: &str,
+) -> Result<()> {
+    for marker in [
+        "XEN_NETFRONT_READY",
+        "XEN_NETFRONT_RELEASED grants=0",
+        "HERMIT_NETFRONT_EXCHANGE_PASS packets=600",
+        "HERMIT_XEN_SHUTDOWN",
+    ] {
+        assertion(summary, marker, console.contains(marker))?;
+    }
+    assertion(summary, "no Hermit panic", !console.contains("panicked at"))?;
+    let status = rpc.checked(
+        &[
+            "systemctl",
+            "show",
+            "lab-net-peer.service",
+            "-p",
+            "ExecMainStatus",
+            "-p",
+            "ExecMainCode",
+            "-p",
+            "SubState",
+        ],
+        5,
+    )?;
+    record(run, "net-peer-status", &status)?;
+    let text = status["stdout"].as_str().unwrap_or_default();
+    assertion(
+        summary,
+        "Linux packet peer exit success",
+        text.contains("ExecMainStatus=0")
+            && text.contains("ExecMainCode=1")
+            && text.contains("SubState=exited"),
+    )?;
+    let log = rpc.checked(&["cat", "/lab/net-peer.log"], 5)?;
+    record(run, "net-peer-console", &log)?;
+    assertion(
+        summary,
+        "Linux packet peer exact frame exchange",
+        log["stdout"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("NET_PEER_PASS packets=600"),
+    )?;
+    rpc.checked(&["systemctl", "stop", "lab-net-peer.service"], 5)?;
     Ok(())
 }
 

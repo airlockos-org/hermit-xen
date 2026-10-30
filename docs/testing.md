@@ -109,7 +109,7 @@ single shared grant-table mapping. Failed I/O poisons further access; failed
 revocation quarantines pages until domain destruction. Reopening requires a
 fresh domain. A backend must implement cache flush for durable publication.
 
-## XenStore verification
+## Xen protocol verification
 
 Use an explicitly prepared Verus distribution matching `verus.json`:
 
@@ -118,7 +118,8 @@ HERMIT_XEN_VERUS_ROOT=/path/to/verus-x86-linux cargo run -- verify
 ```
 
 The command checks the release identity and verifies the executable
-`xen-store-protocol` crate and proof dependencies with its own locked manifest.
+`xen-store-protocol` and `xen-net-protocol` crates and their proof dependencies
+with their reviewed locked manifests.
 Ordinary builds compile the same bodies with ghost code erased. The crate's lock
 matches the kernel's proof-macro dependencies. Source contracts specify exact
 request/reply byte correspondence, state failure behavior, finite parser work
@@ -140,3 +141,31 @@ The block fixture explicitly enables `xen-store-selftest`; normal application
 kernels do not. Its acceptance markers cover shared handles/reentry, committed
 and aborted visibility, notification/removal and replacement subscriptions. The upstream `xen-store` crate uses Unix sockets and threads
 and therefore is not the Hermit guest adapter.
+
+
+## Raw netfront Ethernet fixture
+
+Build the explicit network fixtures and lab image, then run:
+
+```sh
+nix build .#lab .#hermit-netfront .#net-peer --no-link
+cargo run -- test --guest netfront --cycles 2
+```
+
+The controller binds a Linux AF_PACKET peer to a dedicated native netback vif
+before unpausing Hermit. It records the standard hotplug acknowledgement without
+attaching a bridge or configuring an IP route. Both peers compare 600 varied
+Ethernet frames across multiple ring rotations, and acceptance requires explicit
+XenBus close, grant withdrawal and a successful peer exit. The guest has one
+netfront attachment per boot; this fixture does not establish reconnect,
+netback/multiple-client acceptance or firewall forwarding.
+
+The netif core verifies native descriptor byte correspondence and bounds,
+frontend counter ownership/occupancy and rollover, exact toolstack link matching,
+volatile interface admission/retirement and page-loan transitions. TX completion
+never permits buffer reuse before successful revoke. Idle RX loans have no
+packet-arrival deadline; completion starts a bounded reclamation budget. A
+stalled map is quarantined rather than spun on in the data path. Clock, Xen,
+volatile copying, atomics, event channels and the driver-to-page correspondence
+remain explicit trusted effects; kernel compilation alone proves no live packet
+exchange. Ordinary Nix ring checks also execute both cores' host tests.

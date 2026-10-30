@@ -1,4 +1,4 @@
-//! Explicit verification of the executable XenStore protocol with pinned tools.
+//! Explicit verification of the executable Xen protocol cores with pinned tools.
 
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -38,25 +38,29 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     );
     let mut paths = vec![tools];
     paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
-    let status = Command::new("cargo")
-        .current_dir(root)
-        .env("PATH", env::join_paths(paths)?)
-        .env("RUSTUP_TOOLCHAIN", rust)
-        .args([
-            "verus",
-            "verify",
-            "--manifest-path",
-            "vendor/rust-vmm-xen/xen-store-protocol/Cargo.toml",
-            "--locked",
-            "--target-dir",
-            "target/verus",
-            "--fwd-verus-args-to",
-            "roots",
-            "--",
-            "--no-cheating",
-        ])
-        .status()
-        .context("verify executable XenStore protocol")?;
-    ensure!(status.success(), "XenStore verification failed");
+    let path = env::join_paths(paths)?;
+    for protocol in ["xen-store-protocol", "xen-net-protocol"] {
+        let manifest = format!("vendor/rust-vmm-xen/{protocol}/Cargo.toml");
+        let status = Command::new("cargo")
+            .current_dir(root)
+            .env("PATH", &path)
+            .env("RUSTUP_TOOLCHAIN", rust)
+            .args([
+                "verus",
+                "verify",
+                "--manifest-path",
+                &manifest,
+                "--locked",
+                "--target-dir",
+                "target/verus",
+                "--fwd-verus-args-to",
+                "roots",
+                "--",
+                "--no-cheating",
+            ])
+            .status()
+            .with_context(|| format!("verify executable {protocol}"))?;
+        ensure!(status.success(), "{protocol} verification failed");
+    }
     Ok(())
 }
