@@ -37,7 +37,7 @@ let
       [workspace]
       resolver = "2"
       members = ["xen", "xen-sys", "xen-bindings"]
-      exclude = ["xen-store-protocol", "xen-net-protocol", "xen-guest-core"]
+      exclude = ["xen-store-protocol", "xen-net-protocol", "xen-guest-core", "xen-vchan-protocol"]
       TOML
       rm -f Cargo.lock
       cargo generate-lockfile --offline

@@ -8,10 +8,12 @@ use crate::Error;
 
 unsafe extern "C" {
     fn sys_xen_netback_open(peer: u16) -> i32;
+    fn sys_xen_netback_open_driver(peer: u16) -> i32;
     fn sys_xen_netback_progress(handle: u32) -> i32;
     fn sys_xen_netback_receive(handle: u32, buffer: *mut u8, capacity: usize) -> i32;
     fn sys_xen_netback_send(handle: u32, buffer: *const u8, bytes: usize) -> i32;
     fn sys_xen_netback_close(handle: u32) -> i32;
+    fn sys_xen_netback_assignment(handle: u32, output: *mut u8, capacity: usize) -> i32;
 }
 
 /// Observable result of one bounded XenBus control step.
@@ -31,18 +33,32 @@ pub enum Status {
 pub struct Netback {
     /// Present until confirmed peer closure or consuming explicit close.
     handle: Option<u32>,
+    /// Explicit toolstack peer selected when this owner was created.
+    peer: u16,
 }
 
 impl Netback {
     /// Reserve the selected domain's toolstack-provisioned vif/0 without waiting
     /// for its frontend. Only four active/retiring/quarantined clients fit.
     pub fn open(peer: u16) -> Result<Self, Error> {
-        let handle = unsafe { sys_xen_netback_open(peer) };
+        Self::opened(peer, unsafe { sys_xen_netback_open(peer) })
+    }
+
+    /// Attach as a native driver domain. Closing removes this exact owned
+    /// backend record after resource release, satisfying libxl's normal driver
+    /// cleanup wait without a Linux hotplug daemon or general command service.
+    pub fn attach(peer: u16) -> Result<Self, Error> {
+        Self::opened(peer, unsafe { sys_xen_netback_open_driver(peer) })
+    }
+
+    /// Retain only a positively created native owner from these two constructors.
+    fn opened(peer: u16, handle: i32) -> Result<Self, Error> {
         if handle <= 0 {
             return Err(Error::Platform(handle));
         }
         Ok(Self {
             handle: Some(handle as u32),
+            peer,
         })
     }
 
@@ -50,6 +66,30 @@ impl Netback {
     /// cannot construct this owner; old labels cannot access a reused slot.
     pub fn handle(&self) -> Option<u32> {
         self.handle
+    }
+
+    /// Read assigned-address text from this connected owner's original node.
+    /// The kernel checks the retained lease marker and current online/link state
+    /// in one transaction. A result is a temporary observation; applications
+    /// must also require current policy and use this same live interface.
+    pub fn assignment<'a>(
+        &'a mut self,
+        output: &'a mut [u8; 128],
+    ) -> Result<Assignment<'a>, Error> {
+        let handle = self.handle.ok_or(Error::Closed)?;
+        match unsafe { sys_xen_netback_assignment(handle, output.as_mut_ptr(), output.len()) } {
+            count if (1..128).contains(&count) => Ok(Assignment {
+                owner: self,
+                text: &output[..count as usize],
+            }),
+            error => Err(Error::Platform(error)),
+        }
+    }
+
+    /// Original selected peer observation. This label cannot construct or
+    /// replace its owner; use the actual handle and current lifecycle too.
+    pub fn peer(&self) -> u16 {
+        self.peer
     }
 
     /// Perform one bounded control step. Call separately from packet scheduling;
@@ -103,5 +143,31 @@ impl Netback {
             0 => Ok(()),
             error => Err(Error::Platform(error)),
         }
+    }
+}
+
+/// A snapshot associated with an exclusively borrowed, actually connected
+/// interface. This cannot be constructed from a domain-ID or packet claim.
+pub struct Assignment<'a> {
+    /// Borrow prevents retirement or replacement while examining the snapshot.
+    owner: &'a Netback,
+    /// Exact privately copied native IP text, not yet parsed by an application.
+    text: &'a [u8],
+}
+
+impl Assignment<'_> {
+    /// Original trusted peer, distinct from addresses carried in packet data.
+    pub fn peer(&self) -> u16 {
+        self.owner.peer
+    }
+
+    /// Nonreused local owner label; it has no authority without its live owner.
+    pub fn lease(&self) -> Option<u32> {
+        self.owner.handle
+    }
+
+    /// Borrow native assigned-address bytes without trimming or reinterpretation.
+    pub fn addresses(&self) -> &[u8] {
+        self.text
     }
 }
