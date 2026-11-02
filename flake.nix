@@ -19,6 +19,11 @@
       fixtures = import ./nix/fixtures.nix { inherit pkgs hermit; toolchain = hermitToolchain; };
     in {
       lib.${system} = {
+        # Consumers supply only their application-specific Linux services and
+        # immutable artifacts; Xen/QEMU lifecycle remains in this lab.
+        buildLab = { extraModules ? [] }: (import ./nix/lab.nix {
+          inherit pkgs nixpkgs system fixtures extraModules;
+        }).lab;
         buildHermitApplication = hermit.buildApplication;
         buildLinuxApplication = import ./nix/linux-application.nix {
           inherit pkgs;

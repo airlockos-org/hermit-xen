@@ -1,10 +1,10 @@
-{ pkgs, nixpkgs, system, fixtures }:
+{ pkgs, nixpkgs, system, fixtures, extraModules ? [] }:
 let
       guest = import ./guest.nix { inherit pkgs; };
       networkGuest = import ./guest.nix { inherit pkgs; netPeer = fixtures.netPeer; };
       dom0 = nixpkgs.lib.nixosSystem {
         inherit system;
-        modules = [ ./dom0.nix { virtualisation.xen.package = pkgs.xen; environment.systemPackages = [ fixtures.domainTool ]; } ];
+        modules = [ ./dom0.nix { virtualisation.xen.package = pkgs.xen; environment.systemPackages = [ fixtures.domainTool ]; } ] ++ extraModules;
       };
       cfg = dom0.config;
       xen = cfg.virtualisation.xen.package;

@@ -57,7 +57,7 @@ fn run() -> Result<()> {
     if command == "help" || command == "--help" {
         println!(
             "cargo run -- doctor|build|test|verify|logs|reset\n\
-                  test [--guest linux|hermit|ipc|service|block|netfront|netback] [--peer PATH] [--peer-expect TEXT] [--ipc-case normal|malformed|peer-failure] [--net-case normal|retain-grant|counter-overrun] [--cycles N] [--kernel PATH] [--initrd PATH|none] [--cmdline TEXT] [--expect TEXT] [--disk-mib N] [--disk-access rw|ro] [--memory-mib N] [--timeout SECONDS] [--repeat N] [--no-build]\n\
+                  test [--guest linux|hermit|ipc|service|block|netfront|netback|external] [--peer PATH] [--lab PATH] [--vif SPEC] [--peer-expect TEXT] [--ipc-case normal|malformed|peer-failure] [--net-case normal|retain-grant|counter-overrun] [--cycles N] [--kernel PATH] [--initrd PATH|none] [--cmdline TEXT] [--expect TEXT] [--disk-mib N] [--disk-access rw|ro] [--memory-mib N] [--timeout SECONDS] [--repeat N] [--no-build]\n\
                   Every test boots real Xen under KVM. Logs: .lab/runs/<UTC timestamp>-<pid>/"
         );
         return Ok(());

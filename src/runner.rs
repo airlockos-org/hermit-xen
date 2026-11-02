@@ -13,6 +13,10 @@ use std::{
 
 pub struct Options {
     guest: String,
+    /// Explicitly built outer lab, including its own immutable input closure.
+    lab: Option<PathBuf>,
+    /// One declared upstream interface for an external application.
+    vif: Option<String>,
     repeat: u8,
     cycles: u8,
     ipc_case: String,
@@ -43,13 +47,22 @@ impl Options {
         ensure!(
             matches!(
                 guest,
-                "linux" | "hermit" | "ipc" | "service" | "block" | "netfront" | "netback"
+                "linux"
+                    | "hermit"
+                    | "ipc"
+                    | "service"
+                    | "block"
+                    | "netfront"
+                    | "netback"
+                    | "external"
             ),
             "--guest must be linux, hermit, ipc, service, block, netfront or netback"
         );
         let hermit = guest != "linux";
         let mut result = Self {
             guest: guest.into(),
+            lab: None,
+            vif: None,
             repeat: 1,
             cycles: 1,
             ipc_case: "normal".into(),
@@ -139,7 +152,8 @@ impl Options {
             "invalid IPC case"
         );
         ensure!(
-            matches!(result.guest.as_str(), "service" | "netback") || result.peer.is_none(),
+            matches!(result.guest.as_str(), "service" | "netback" | "external")
+                || result.peer.is_none(),
             "--peer requires --guest service or netback"
         );
         ensure!(
@@ -173,6 +187,21 @@ impl Options {
         }
         if matches!(result.guest.as_str(), "ipc" | "service") && result.cmdline.is_empty() {
             result.cmdline = format!(" -- {}", result.ipc_case);
+        }
+        ensure!(
+            result.vif.is_none()
+                || (result.guest == "external"
+                    && result.vif.as_ref().is_some_and(|v| v.len() <= 512)),
+            "--vif is limited to one bounded external application interface"
+        );
+        if result.guest == "external" {
+            ensure!(
+                result.kernel.is_some()
+                    && result.peer.is_some()
+                    && result.lab.is_some()
+                    && result.no_build,
+                "external mode requires --kernel, --peer, --lab and --no-build"
+            );
         }
         ensure!(!result.expect.is_empty(), "--expect must be nonempty");
         ensure!(
@@ -312,7 +341,13 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
         crate::build_package_to("net-control", &run.join("peer-build.log"))?;
         crate::build_package_to("hermit-net-hostile", &run.join("hostile-build.log"))?;
     }
-    let lab = fs::canonicalize(".lab/build/lab").context("build the lab first")?;
+    let lab = fs::canonicalize(
+        options
+            .lab
+            .as_deref()
+            .unwrap_or(Path::new(".lab/build/lab")),
+    )
+    .context("build the selected lab first")?;
     fs::copy("flake.lock", run.join("flake.lock"))?;
     fs::write(run.join("lab-path.txt"), lab.to_string_lossy().as_bytes())?;
     let inputs = run.join("inputs");
@@ -335,7 +370,10 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
     });
     fs::copy(&kernel, inputs.join("kernel"))
         .context("guest kernel: build it first or supply --kernel")?;
-    if matches!(options.guest.as_str(), "ipc" | "service" | "netback") {
+    if matches!(
+        options.guest.as_str(),
+        "ipc" | "service" | "netback" | "external"
+    ) {
         let peer = options
             .peer
             .as_deref()
@@ -409,10 +447,12 @@ fn execute(options: &Options, run: &Path, summary: &mut Value) -> Result<()> {
         let access = if options.disk_read_only { "ro" } else { "rw" };
         format!("disk = ['format=raw, vdev=xvda, access={access}, backendtype=phy, target=/run/xen-lab-block.img']\n")
     });
-    let network = if options.guest == "netfront" {
-        "vif = ['mac=02:16:3e:00:00:42,script=/etc/xen/scripts/true']\n"
+    let network = if let Some(vif) = &options.vif {
+        format!("vif = [{}]\n", serde_json::to_string(vif)?)
+    } else if options.guest == "netfront" {
+        "vif = ['mac=02:16:3e:00:00:42,script=/etc/xen/scripts/true']\n".to_owned()
     } else {
-        ""
+        String::new()
     };
     let cfg = format!(
         r#"name = 'pvh-smoke'
@@ -734,6 +774,42 @@ fn smoke(
     )?;
     if options.guest == "netfront" {
         netfront_start(options, run, rpc, child)?;
+    }
+    if options.guest == "external" {
+        // The consuming project's controller owns setup and assertions. Start it
+        // while the supplied ELF remains paused, so real services can be ready
+        // before a production application's bounded startup deadline begins.
+        stage(run, summary, "external-controller")?;
+        let domid = rpc.checked(&["xl", "domid", "pvh-smoke"], 5)?;
+        let domid = domid["stdout"]
+            .as_str()
+            .context("missing domain ID")?
+            .trim();
+        let result = rpc.exec(&["/inputs/ipc-peer", domid], options.timeout.min(120))?;
+        record(run, "external-controller", &result)?;
+        assertion(
+            summary,
+            "external controller succeeded",
+            result["code"] == 0,
+        )?;
+        assertion(
+            summary,
+            "external acceptance marker",
+            result["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&options.peer_expect),
+        )?;
+        let console = rpc.checked(&["cat", "/lab/xen-console/guest-pvh-smoke.log"], 5)?;
+        record(run, "external-guest-console", &console)?;
+        let text = console["stdout"].as_str().unwrap_or_default();
+        assertion(
+            summary,
+            "production application marker",
+            text.contains(&options.expect),
+        )?;
+        assertion(summary, "no guest panic", !text.contains("panicked at"))?;
+        return Ok(());
     }
     rpc.checked(&["xl", "unpause", "pvh-smoke"], 5)?;
     if matches!(options.guest.as_str(), "ipc" | "service" | "netback") {
