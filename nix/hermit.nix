@@ -8,7 +8,7 @@ let
       mkdir -p $out
       cp ${./hermit-deps.lock} $out/Cargo.lock
     '';
-    hash = "sha256-geYsgya1tGjFb8zJ9wp6pePvNXO3yUPaycvmo8ahFzA=";
+    hash = "sha256-01SOJGFXyrAObn7LlcT6qVAQdvPeAgnArjcK/J0DCPg=";
   };
   # The parent Git tree pins these two submodules. No fetched fallback or patches.
   sources = pkgs.lib.fileset.toSource {
