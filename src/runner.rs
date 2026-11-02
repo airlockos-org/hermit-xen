@@ -56,7 +56,7 @@ impl Options {
                     | "netback"
                     | "external"
             ),
-            "--guest must be linux, hermit, ipc, service, block, netfront or netback"
+            "--guest must be linux, hermit, ipc, service, block, netfront, netback or external"
         );
         let hermit = guest != "linux";
         let mut result = Self {
@@ -118,6 +118,8 @@ impl Options {
                 "--ipc-case" => result.ipc_case = value,
                 "--net-case" => result.net_case = value,
                 "--kernel" => result.kernel = Some(PathBuf::from(value)),
+                "--lab" => result.lab = Some(PathBuf::from(value)),
+                "--vif" => result.vif = Some(value),
                 "--peer" => result.peer = Some(PathBuf::from(value)),
                 "--peer-expect" => result.peer_expect = value,
                 "--initrd" => result.initrd = Some(value),
@@ -154,7 +156,7 @@ impl Options {
         ensure!(
             matches!(result.guest.as_str(), "service" | "netback" | "external")
                 || result.peer.is_none(),
-            "--peer requires --guest service or netback"
+            "--peer requires --guest service, netback or external"
         );
         ensure!(
             result.guest != "service" || (result.kernel.is_some() && result.peer.is_some()),
@@ -2081,5 +2083,25 @@ mod option_tests {
         assert_eq!(service.expect, "DONE");
         assert_eq!(service.peer_expect, "PEER_DONE");
         assert!(parse(&["--guest", "ipc", "--peer", "peer"]).is_err());
+        let args = [
+            "--guest",
+            "external",
+            "--kernel",
+            "guest.elf",
+            "--peer",
+            "peer",
+            "--lab",
+            "lab",
+            "--vif",
+            "script=/etc/xen/scripts/true",
+            "--no-build",
+        ];
+        let external = parse(&args).unwrap();
+        assert_eq!(external.lab.as_deref(), Some(Path::new("lab")));
+        assert_eq!(
+            external.vif.as_deref(),
+            Some("script=/etc/xen/scripts/true")
+        );
+        assert!(parse(&args[..args.len() - 1]).is_err());
     }
 }
