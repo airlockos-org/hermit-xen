@@ -5,6 +5,7 @@ use super::store::Watch;
 use crate::Error;
 
 unsafe extern "C" {
+    fn sys_xen_poweroff_enable(deadline: u64) -> i32;
     fn sys_xen_poweroff_requested(deadline: u64) -> i32;
 }
 
@@ -17,11 +18,14 @@ pub struct Poweroff {
 }
 
 impl Poweroff {
-    /// Subscribe before observing requests, using one bounded domain watch slot.
+    /// Subscribe before advertising poweroff support, using one bounded domain
+    /// watch slot. The toolstack sends PV poweroff only after this advertisement.
     pub fn new(deadline: u64) -> Result<Self, Error> {
-        Ok(Self {
-            watch: Watch::new("control/shutdown", deadline)?,
-        })
+        let watch = Watch::new("control/shutdown", deadline)?;
+        match unsafe { sys_xen_poweroff_enable(deadline) } {
+            0 => Ok(Self { watch }),
+            error => Err(Error::Platform(error)),
+        }
     }
 
     /// Transactionally consume a supported request after a watch hint. Unknown
