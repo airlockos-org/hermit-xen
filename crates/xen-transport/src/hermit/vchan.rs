@@ -2,6 +2,7 @@
 //! A trusted caller selects server and port. The kernel owns one bounded set
 //! of mappings/events; bytes are always copied into private application memory.
 
+use super::diagnostics;
 use crate::Error;
 
 unsafe extern "C" {
@@ -26,7 +27,13 @@ impl Client {
     /// Missing setup (-2) has no mapping effect; partial/ambiguous setup remains
     /// quarantined and requires domain teardown rather than automatic replay.
     pub fn open(peer: u16, port: u32, deadline: u64) -> Result<Self, Error> {
-        match unsafe { sys_xen_vchan_open(peer, port, deadline) } {
+        match diagnostics::call(
+            "vchan.open",
+            format_args!("peer={peer} port={port}"),
+            Some(deadline),
+            Some(-2),
+            || unsafe { sys_xen_vchan_open(peer, port, deadline) },
+        ) {
             handle if handle > 0 => Ok(Self {
                 handle: handle as u32,
             }),
@@ -45,7 +52,13 @@ impl Client {
         if output.len() > 4096 {
             return Err(Error::Platform(-22));
         }
-        let result = unsafe { sys_xen_vchan_read(self.handle, output.as_mut_ptr(), output.len()) };
+        let result = diagnostics::call(
+            "vchan.read",
+            format_args!("handle={handle}", handle = self.handle),
+            None,
+            None,
+            || unsafe { sys_xen_vchan_read(self.handle, output.as_mut_ptr(), output.len()) },
+        );
         if result >= 0 && result as usize <= output.len() {
             Ok(result as usize)
         } else {
@@ -59,7 +72,13 @@ impl Client {
         if input.len() > 4096 {
             return Err(Error::Platform(-22));
         }
-        let result = unsafe { sys_xen_vchan_write(self.handle, input.as_ptr(), input.len()) };
+        let result = diagnostics::call(
+            "vchan.write",
+            format_args!("handle={handle}", handle = self.handle),
+            None,
+            None,
+            || unsafe { sys_xen_vchan_write(self.handle, input.as_ptr(), input.len()) },
+        );
         if result >= 0 && result as usize <= input.len() {
             Ok(result as usize)
         } else {
@@ -70,7 +89,13 @@ impl Client {
     /// Observe whether the original server remains live. False does not release
     /// mappings; explicit close must still withdraw this connection's resources.
     pub fn connected(&mut self) -> Result<bool, Error> {
-        match unsafe { sys_xen_vchan_status(self.handle) } {
+        match diagnostics::call(
+            "vchan.status",
+            format_args!("handle={handle}", handle = self.handle),
+            None,
+            None,
+            || unsafe { sys_xen_vchan_status(self.handle) },
+        ) {
             0 => Ok(false),
             1 => Ok(true),
             error => Err(Error::Platform(error)),
@@ -80,7 +105,13 @@ impl Client {
     /// Consume the owner and withdraw every mapping/event before permitting
     /// another stream. Errors retain quarantined addresses until domain teardown.
     pub fn close(self) -> Result<(), Error> {
-        match unsafe { sys_xen_vchan_close(self.handle) } {
+        match diagnostics::call(
+            "vchan.close",
+            format_args!("handle={handle}", handle = self.handle),
+            None,
+            None,
+            || unsafe { sys_xen_vchan_close(self.handle) },
+        ) {
             0 => Ok(()),
             error => Err(Error::Platform(error)),
         }

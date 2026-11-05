@@ -61,6 +61,17 @@ starting point. Vendor updates must pin checksums and the fixed-output hash.
 The builder resolves offline: it never silently downloads missing dependencies.
 An arbitrary application dependency resolver/vendor generator is not provided.
 
+The transport emits diagnostics through the upstream `log` facade; applications
+install their logger. Errors and native calls taking at least 100 ms include the
+operation, local peer/handle or XenStore path, native return code, monotonic elapsed
+time and supplied absolute deadline/budget. Expected absence/backpressure and idle
+polls stay quiet. Debug records lifecycle events; trace records frame sizes without
+payloads. Instrumentation runs after native calls return, outside their kernel locks.
+
+The existing kernel boot parser accepts quoted `env=KEY=VALUE` words before `--`.
+`HERMIT_LOG_LEVEL_FILTER` selects kernel diagnostics; an application's standard
+`RUST_LOG` filter selects its own logger. These are separate logger instances.
+
 ## Compatibility
 
 Use one reviewed hermit-xen revision for the transport, builder and submodules:

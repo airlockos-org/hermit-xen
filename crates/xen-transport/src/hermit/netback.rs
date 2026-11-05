@@ -4,6 +4,7 @@
 //! Packet calls are nonblocking and process at most one descriptor. No IP stack,
 //! routing, policy discovery or automatic client admission is supplied here.
 
+use super::diagnostics;
 use crate::Error;
 
 unsafe extern "C" {
@@ -41,14 +42,32 @@ impl Netback {
     /// Reserve the selected domain's toolstack-provisioned vif/0 without waiting
     /// for its frontend. Only four active/retiring/quarantined clients fit.
     pub fn open(peer: u16) -> Result<Self, Error> {
-        Self::opened(peer, unsafe { sys_xen_netback_open(peer) })
+        Self::opened(
+            peer,
+            diagnostics::call(
+                "netback.open",
+                format_args!("peer={peer}"),
+                None,
+                None,
+                || unsafe { sys_xen_netback_open(peer) },
+            ),
+        )
     }
 
     /// Attach as a native driver domain. Closing removes this exact owned
     /// backend record after resource release, satisfying libxl's normal driver
     /// cleanup wait without a Linux hotplug daemon or general command service.
     pub fn attach(peer: u16) -> Result<Self, Error> {
-        Self::opened(peer, unsafe { sys_xen_netback_open_driver(peer) })
+        Self::opened(
+            peer,
+            diagnostics::call(
+                "netback.attach",
+                format_args!("peer={peer}"),
+                None,
+                None,
+                || unsafe { sys_xen_netback_open_driver(peer) },
+            ),
+        )
     }
 
     /// Retain only a positively created native owner from these two constructors.
@@ -56,6 +75,7 @@ impl Netback {
         if handle <= 0 {
             return Err(Error::Platform(handle));
         }
+        log::debug!("operation=netback.open state=reserved peer={peer} handle={handle}");
         Ok(Self {
             handle: Some(handle as u32),
             peer,
@@ -77,7 +97,13 @@ impl Netback {
         output: &'a mut [u8; 128],
     ) -> Result<Assignment<'a>, Error> {
         let handle = self.handle.ok_or(Error::Closed)?;
-        match unsafe { sys_xen_netback_assignment(handle, output.as_mut_ptr(), output.len()) } {
+        match diagnostics::call(
+            "netback.assignment",
+            format_args!("peer={peer} handle={handle}", peer = self.peer),
+            None,
+            None,
+            || unsafe { sys_xen_netback_assignment(handle, output.as_mut_ptr(), output.len()) },
+        ) {
             count if (1..128).contains(&count) => Ok(Assignment {
                 owner: self,
                 text: &output[..count as usize],
@@ -98,10 +124,20 @@ impl Netback {
         let Some(handle) = self.handle else {
             return Ok(Status::Closed);
         };
-        match unsafe { sys_xen_netback_progress(handle) } {
+        match diagnostics::call(
+            "netback.progress",
+            format_args!("peer={peer} handle={handle}", peer = self.peer),
+            None,
+            None,
+            || unsafe { sys_xen_netback_progress(handle) },
+        ) {
             0 => Ok(Status::Pending),
             1 => {
                 self.handle = None;
+                log::debug!(
+                    "operation=netback.progress state=closed peer={peer} handle={handle}",
+                    peer = self.peer
+                );
                 Ok(Status::Closed)
             }
             2 => Ok(Status::Ready),
@@ -113,9 +149,21 @@ impl Netback {
     /// means no packet or the interface is still waiting for its frontend.
     pub fn receive(&mut self, bytes: &mut [u8; 4096]) -> Result<Option<usize>, Error> {
         let handle = self.handle.ok_or(Error::Closed)?;
-        match unsafe { sys_xen_netback_receive(handle, bytes.as_mut_ptr(), bytes.len()) } {
+        match diagnostics::call(
+            "netback.receive",
+            format_args!("peer={peer} handle={handle}", peer = self.peer),
+            None,
+            Some(-11),
+            || unsafe { sys_xen_netback_receive(handle, bytes.as_mut_ptr(), bytes.len()) },
+        ) {
             0 | -11 => Ok(None),
-            length if (1..=4096).contains(&length) => Ok(Some(length as usize)),
+            length if (1..=4096).contains(&length) => {
+                log::trace!(
+                    "operation=netback.receive peer={peer} handle={handle} bytes={length}",
+                    peer = self.peer
+                );
+                Ok(Some(length as usize))
+            }
             error => Err(Error::Platform(error)),
         }
     }
@@ -124,9 +172,22 @@ impl Netback {
     /// connection backpressure. True reports copy completion, not delivery.
     pub fn try_send(&mut self, bytes: &[u8]) -> Result<bool, Error> {
         let handle = self.handle.ok_or(Error::Closed)?;
-        match unsafe { sys_xen_netback_send(handle, bytes.as_ptr(), bytes.len()) } {
+        match diagnostics::call(
+            "netback.send",
+            format_args!("peer={peer} handle={handle}", peer = self.peer),
+            None,
+            Some(-11),
+            || unsafe { sys_xen_netback_send(handle, bytes.as_ptr(), bytes.len()) },
+        ) {
             0 | -11 => Ok(false),
-            1 => Ok(true),
+            1 => {
+                log::trace!(
+                    "operation=netback.send peer={peer} handle={handle} bytes={length}",
+                    peer = self.peer,
+                    length = bytes.len()
+                );
+                Ok(true)
+            }
             error => Err(Error::Platform(error)),
         }
     }
@@ -139,7 +200,13 @@ impl Netback {
         let Some(handle) = self.handle else {
             return Ok(());
         };
-        match unsafe { sys_xen_netback_close(handle) } {
+        match diagnostics::call(
+            "netback.close",
+            format_args!("peer={peer} handle={handle}", peer = self.peer),
+            None,
+            None,
+            || unsafe { sys_xen_netback_close(handle) },
+        ) {
             0 => Ok(()),
             error => Err(Error::Platform(error)),
         }

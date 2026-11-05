@@ -1,7 +1,7 @@
 //! Cooperative handling of Xen's standard toolstack poweroff request. The sole
 //! domain XenStore connection owns both the watch and transactional acknowledgement.
 
-use super::store::Watch;
+use super::{diagnostics, store::Watch};
 use crate::Error;
 
 unsafe extern "C" {
@@ -22,7 +22,13 @@ impl Poweroff {
     /// watch slot. The toolstack sends PV poweroff only after this advertisement.
     pub fn new(deadline: u64) -> Result<Self, Error> {
         let watch = Watch::new("control/shutdown", deadline)?;
-        match unsafe { sys_xen_poweroff_enable(deadline) } {
+        match diagnostics::call(
+            "xenstore.poweroff_enable",
+            format_args!("path=control/shutdown"),
+            Some(deadline),
+            None,
+            || unsafe { sys_xen_poweroff_enable(deadline) },
+        ) {
             0 => Ok(Self { watch }),
             error => Err(Error::Platform(error)),
         }
@@ -36,7 +42,13 @@ impl Poweroff {
             return Ok(false);
         }
 
-        match unsafe { sys_xen_poweroff_requested(deadline) } {
+        match diagnostics::call(
+            "xenstore.poweroff_request",
+            format_args!("path=control/shutdown"),
+            Some(deadline),
+            None,
+            || unsafe { sys_xen_poweroff_requested(deadline) },
+        ) {
             0 => Ok(false),
             1 => Ok(true),
             error => Err(Error::Platform(error)),
