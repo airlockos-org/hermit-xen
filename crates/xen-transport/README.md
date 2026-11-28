@@ -1,8 +1,9 @@
 # xen-transport
 
 A bounded SPSC message transport for coherent Xen shared memory. The core is
-`no_std`, with no default dependencies. It provides `Message`, `Wire`, `Channel`,
-`Backend`, and low-level page/queue capabilities. Wire payloads are limited to
+`no_std`. The platform adapters use the `log` facade for diagnostics. The core
+provides `Message`, `Wire`, `Channel`, `Backend`, and low-level page/queue
+capabilities. Wire payloads are limited to
 224 bytes; each direction holds eight messages. Received frames are copied into
 private storage before decoding. Notifications indicate possible work, not a
 message count.
@@ -28,9 +29,11 @@ channel.close(channel.deadline_after(1_000_000_000))?;
 ```
 
 For Hermit, `hermit::Hermit::connect(peer, timeout_ns, publish_offer)` returns a
-channel. The callback must pass its `Offer` to the authorized peer through a
-trusted provisioning mechanism. Connection establishment and the exported
-`sys_xen_*` ABI are experimental and versioned by the repository revision.
+channel for the original single-connection API. For multiple peers, create
+one `hermit::endpoint::Pending` per authorized peer, deliver its `Offer`
+through a trusted provisioning mechanism, and call `accept` to obtain its
+channel once the peer completes the handshake. The repository revision pins
+the experimental connection protocol and exported `sys_xen_*` ABI.
 
 Applications implement `Wire` for their own bounded request/response types.
 `Full`, `Empty`, `Timeout`, `Closed`, `Malformed`, `Corrupt` and `Platform` errors

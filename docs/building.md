@@ -88,9 +88,10 @@ ABI, grant bootstrap header and wire format version 1 must match. The kernel
 exports the `sys_xen_*` functions used by the Hermit adapter; neither the current
 crates.io Hermit release nor upstream Git without patches is interchangeable.
 The transport core and Linux adapter build with stable Rust; the pinned nightly
-is required for the Hermit kernel/application build. The laboratory currently
-validates one x86_64 vCPU and one peer. The caller selects and authorizes its peer;
-the laboratory delegates that capability specifically to dom0.
+is required for the Hermit kernel/application build. The lab runs single-vCPU x86_64 Hermit
+guests. The original IPC demo authorizes one dom0 peer. A service can provision
+multiple independent endpoints, and the network backend fixture serves multiple
+Linux domains. The caller authorizes each peer.
 
 The parent Git tree pins the modified sources exactly (`git submodule status`);
 those pins supersede the upstream bases above. `flake.lock` pins the remaining

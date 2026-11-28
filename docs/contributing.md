@@ -2,10 +2,10 @@
 
 The two forks hold native Xen support pending upstream integration:
 
-| Checkout | Fork branch | Upstream |
+| Checkout | Fork | Upstream |
 | --- | --- | --- |
-| `vendor/hermit-kernel` | `airlockos-org/hermit-kernel`, `xen-pvh` | `hermit-os/kernel` |
-| `vendor/rust-vmm-xen` | `airlockos-org/rust-vmm-xen`, `xen-pvh` | `rust-vmm/xen` |
+| `vendor/hermit-kernel` | `airlockos-org/hermit-kernel` | `hermit-os/kernel` |
+| `vendor/rust-vmm-xen` | `airlockos-org/rust-vmm-xen` | `rust-vmm/xen` |
 
 The parent Git links are the authoritative pins. There is no patch application
 step, second kernel/Xen fetch, or generated dependency checkout. Hermit's Xen
@@ -15,9 +15,7 @@ upstream rust-vmm-ci nested submodule is retained at its original pin.
 ## Edit, test, publish
 
 ```sh
-git clone --recurse-submodules https://github.com/airlockos-org/hermit-xen.git
-cd hermit-xen
-# Also needed after switching parent revisions:
+# From a checkout of the parent revision you intend to edit:
 git submodule update --init --recursive
 # Submodules normally start detached: create a topic branch before editing.
 git -C vendor/hermit-kernel switch -c my-xen-change
@@ -81,5 +79,4 @@ coordinate with those PR authors; do not resubmit their existing commits as new
 work. Submit focused commits to the corresponding upstream repository, retaining
 attribution and test evidence. Sibling path wiring is integration configuration
 that needs adjustment to an accepted upstream dependency before upstreaming.
-These branches do not imply upstream acceptance. Existing single-vCPU/peer,
-224-byte framing, fresh-domain reconnection and entropy limitations remain.
+The [project overview](../README.md#scope) describes the current validation scope.

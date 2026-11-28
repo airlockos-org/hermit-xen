@@ -31,6 +31,7 @@ The laboratory retains debug ELF images, hashes and frame pointers. On failures,
 inspect guest console, Xen logs and `guest-registers.txt`; `guest-rip-symbol.txt`
 uses the retained image so later rebuilds cannot change the address interpretation.
 
-The permissive upstream bootstrap mappings, output-only console and fallback
-entropy source remain limitations. This work does not establish cryptographic
-entropy, SMP, migration, suspend/resume or a live domU debugger.
+The bootstrap retains the permissive upstream mappings and an output-only
+console. The boot tests cover single-vCPU guests through shutdown. The public
+networking revision (`b83605b8`) predates the secure entropy fix. The kernel
+pinned at `3e7fa593` propagates entropy-source errors to the caller.

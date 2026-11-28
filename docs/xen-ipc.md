@@ -1,6 +1,6 @@
 # Native Xen IPC foundation
 
-This implementation connects a genuine Hermit PVH domU to a Rust process in Linux dom0 using Xen grant mappings and an interdomain event channel. Dom0 is the second Xen domain, not a host-side shared-memory emulator. The outer QEMU runs real Xen with KVM. Neither QEMU's Xen ABI emulation nor a socket carries application messages.
+The original single-connection IPC demo described here connects a genuine Hermit PVH domU to a Rust process in Linux dom0 using Xen grant mappings and an interdomain event channel. Dom0 is the second Xen domain, not a host-side shared-memory emulator. The outer QEMU runs real Xen with KVM. Neither QEMU's Xen ABI emulation nor a socket carries application messages.
 
 ## Build and exercise
 
@@ -37,7 +37,7 @@ After `mkdir -p .lab/build`, `nix build .#hermit-ipc -o .lab/build/hermit-ipc` a
 | `tests/guests/linux-peer` | Rust Linux test peer using the public transport Linux adapter |
 | Existing Rust controller | Explicit provisioning, lifecycle, metrics, assertions and preserved evidence |
 
-There is one vCPU, one connection and one peer per Hermit domain. No networking, XenStore service, clipboard policy, or application-specific code is introduced.
+This fixture uses one vCPU, one connection and one dom0 peer. Services with several authorized peers use the [independent endpoint API](../crates/xen-transport/src/hermit/endpoint.rs).
 
 ## Establishment and authority
 
@@ -45,7 +45,7 @@ The application explicitly selects authorized peer domain 0 for this laboratory 
 
 Linux binds the event channel, maps the Hermit page, allocates a Linux-owned grant page restricted to the Hermit domain, initializes it, then publishes its grant reference and a release-ordered ready flag in the bootstrap header. Hermit acquires that flag, maps the Linux grant into a reserved physical slot, and validates the protocol header/session.
 
-This is controlled test provisioning. The controller, dom0 and hypervisor are trusted authorities. Port numbers, grant references, domain IDs and session values are **not credentials**. Production must bind an independently authorized service identity to the current Xen domain incarnation before exchanging capabilities; it must not trust a grant advertised by an arbitrary domain. Dom0/the hypervisor can inspect guest memory. The existing Hermit fallback entropy source is not suitable for secrets or cryptographic authentication.
+This is controlled test provisioning. The controller, dom0 and hypervisor are trusted authorities. Port numbers, grant references, domain IDs and session values are **not credentials**. Production must bind an independently authorized service identity to the current Xen domain incarnation before exchanging capabilities; it must not trust a grant advertised by an arbitrary domain. Dom0/the hypervisor can inspect guest memory.
 
 ## Shared-memory protocol
 
@@ -73,7 +73,7 @@ The timer is Xen's `VIRQ_TIMER` plus absolute `set_timer_op`; the periodic Xen t
 
 The platform maps a v1 grant-table page, reserves reference 8, and publishes its target domain/PFN before release-storing permission flags. Revocation uses compare-and-exchange and refuses while Xen's reading/writing bits are set. The test verifies that an active peer mapping makes revocation busy.
 
-Foreign mapping checks both the hypercall result and per-operation grant status. Unmapping invalidates the mapping before its capability is discarded. Closing unmaps the incoming page, revokes the outgoing grant, masks and closes the event channel. A busy grant retains its backing page; it is never freed or reused merely because a deadline expired. Dedicated static physical slots are quarantined until domain teardown, including failed establishment. Reconnection within one Hermit domain is intentionally unsupported in this milestone.
+Foreign mapping checks both the hypercall result and per-operation grant status. Unmapping invalidates the mapping before its capability is discarded. Closing unmaps the incoming page, revokes the outgoing grant, masks and closes the event channel. A busy grant retains its backing page; it is never freed or reused merely because a deadline expired. Dedicated static physical slots are quarantined until domain teardown, including failed establishment. The single-connection adapter requires a fresh Hermit domain to reconnect. The independent endpoint API can reuse a slot after successful teardown.
 
 Linux unmap notification clears the shared alive byte and sends an event even on `process::exit(42)`, where Rust destructors do not run. The peer-failure test exercises that kernel path. Linux may defer final grant-page reclamation while the other domain still maps it. Hermit must unmap before reclamation can finish. Controller failure cleanup stops the peer, captures state, destroys the domain and shuts down the outer VM.
 
@@ -91,7 +91,7 @@ Normal tests exercise 64 sequential RTTs, two queued batches, full request/respo
 
 Measured Xen memory is allocated/resident domain memory, not live Rust heap usage. The kernel reserves most available RAM for its heap. `xl` CPU-time resolution is 0.1 seconds, so its idle delta only yields an upper bound; the controller also samples Xen's `xentop` CPU percentage. Latency is a dom0 userspace request-to-response measurement under nested virtualization and includes scheduling. These numbers are development-lab measurements, not production performance guarantees.
 
-Supported scope remains a single x86_64 vCPU with one authorized peer. Reconnect, multi-peer resource accounting, SMP, suspend/resume/migration, XenStore discovery, device frontends and production identity delegation remain future work. A malicious authorized peer can deny service or retain a grant; memory safety is protected by bounded validation/quarantine, not by forcibly revoking an in-use page. Bootstrap mappings and entropy retain the earlier Hermit milestone's limitations.
+The peer can stall its own connection or retain a grant. The kernel keeps the backing pages reserved until it can confirm release. The [network lifecycle tests](testing.md#native-ethernet-and-lifecycle-fixtures) cover multi-client operation and reconnection for Ethernet devices.
 
 ## Upstream provenance
 
